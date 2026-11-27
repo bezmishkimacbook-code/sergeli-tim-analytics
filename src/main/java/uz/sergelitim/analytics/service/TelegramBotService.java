@@ -282,13 +282,14 @@ public class TelegramBotService {
             }
         }
 
-        // 7. Text-based certificate submission: /cert, sinf: or natural format "9-B Samira Sanjarova IELTS 7.5"
+        // 7. Text-based certificate submission WITHOUT PHOTO -> REJECT
         if (text != null && (text.toLowerCase().startsWith("/cert") || text.toLowerCase().contains("sinf:") || looksLikeCertText(text))) {
-            ParsedCertInfo info = parseCertInfo(text);
-            if (info.valid) {
-                saveParsedCert(chatId, info, "", sender);
-                return;
-            }
+            bot.execute(new SendMessage(chatId, """
+                ⚠️ **Sertifikat fotosuratini biriktirish MAJBURIY!**
+                
+                Sertifikatni ro'yxatdan o'tkazish uchun fotosuratni yuklash shart. Iltimos, sertifikat rasmini biriktirib, uning izohiga (caption) ma'lumotlarni yozing yoki fotosuratni botga tashlang.
+                """).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+            return;
         }
 
         // 8. Interactive Wizard Session
@@ -519,6 +520,38 @@ public class TelegramBotService {
         bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
     }
 
+    public static boolean isValidStudentName(String name) {
+        if (name == null) return false;
+        String clean = name.trim();
+        if (clean.length() < 4) return false;
+
+        String lower = clean.toLowerCase(Locale.ROOT);
+        if (lower.contains("f.i.sh") || lower.contains("fish") || lower.contains("o'quvchi")
+                || lower.contains("oquvchi") || lower.contains("namuna") || lower.contains("example")
+                || lower.contains("test") || lower.contains("admin") || lower.contains("talaba")
+                || lower.contains("birinchi") || lower.contains("ikkinchi") || lower.contains("uchinchi")
+                || lower.contains("sertifikat") || lower.contains("ball") || lower.contains("sat")
+                || lower.contains("ielts") || lower.contains("cefr") || lower.contains("sinf")) {
+            return false;
+        }
+
+        if (clean.matches(".*\\d.*")) {
+            return false;
+        }
+
+        if (!clean.matches("^[a-zA-Zа-яА-ЯёЁoʻoʼgʻgʼʻʼ'\\-\\s]+$")) {
+            return false;
+        }
+
+        String[] words = clean.split("\\s+");
+        if (words.length < 2) return false;
+        for (String w : words) {
+            if (w.trim().length() < 2) return false;
+        }
+
+        return true;
+    }
+
     public ParsedCertInfo parseCertInfo(String rawText) {
         ParsedCertInfo info = new ParsedCertInfo();
         if (rawText == null || rawText.isBlank()) {
@@ -566,7 +599,11 @@ public class TelegramBotService {
 
         // If not labeled or missing class/student, use regex parser
         if (rawClass == null || rawStudent == null) {
-            String cleanSingleLine = text.replaceAll("\r?\n", " ").trim();
+            String targetLine = text;
+            if (lines.length > 1 && !labeled.containsKey("sinf")) {
+                targetLine = lines[0];
+            }
+            String cleanSingleLine = targetLine.replaceAll("\r?\n", " ").trim();
 
             // 1. Find class pattern: e.g. "9-B", "9b", "9-02-a", "9 Б", "10-A", "11-G", "7-01-A"
             java.util.regex.Pattern classPat = java.util.regex.Pattern.compile("\\b(5|6|7|8|9|10|11)\\s*[-_ ]?\\s*([0-9]{2}\\s*[-_ ]?\\s*)?([a-zA-Zа-яА-ЯёЁ])\\b");
@@ -645,8 +682,8 @@ public class TelegramBotService {
         }
         info.schoolClass = matchedClass;
 
-        if (rawStudent == null || rawStudent.isBlank() || rawStudent.length() < 2) {
-            info.errorMsg = "O'quvchi ismi aniqlanmadi.";
+        if (rawStudent == null || !isValidStudentName(rawStudent)) {
+            info.errorMsg = "O'quvchining haqiqiy F.I.SH. (ism va familiyasi) noto'g'ri kiritildi yoki aniqlanmadi.\nIltimos, o'quvchining haqiqiy ism va familiyasini to'liq yozing (masalan: `Jasur Karimov`).";
             return info;
         }
 
@@ -821,6 +858,10 @@ public class TelegramBotService {
                 bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown));
             }
             case "AWAIT_STUDENT" -> {
+                if (!isValidStudentName(text)) {
+                    bot.execute(new SendMessage(chatId, "⚠️ O'quvchining haqiqiy F.I.SH. (ism va familiyasi) noto'g'ri kiritildi.\nIltimos, haqiqiy familiya va ismni to'liq kiriting (masalan: `Jasur Karimov`):"));
+                    return;
+                }
                 List<Student> students = studentService.getStudentsByClassId(session.schoolClass.getId());
                 Student matched = FuzzyMatcher.matchStudent(text, students);
 
@@ -867,12 +908,13 @@ public class TelegramBotService {
             case "AWAIT_SCORE" -> {
                 session.score = text.trim();
                 session.step = "AWAIT_PHOTO";
-                bot.execute(new SendMessage(chatId, "📌 6-qadam: Sertifikatning rasmini yoki PDF faylini yuboring (yoki rasmsiz saqlash uchun `O'tkazib yuborish` deb yozing):"));
+                bot.execute(new SendMessage(chatId, "📌 6-qadam: Sertifikatning fotosuratini yuboring (yuklash MAJBURIY):"));
             }
             case "AWAIT_PHOTO" -> {
-                String fileUrl = "";
-                if (u.message().photo() != null || u.message().document() != null) {
-                    fileUrl = downloadPhotoOrDoc(u);
+                String fileUrl = downloadPhotoOrDoc(u);
+                if (fileUrl == null || fileUrl.isBlank()) {
+                    bot.execute(new SendMessage(chatId, "⚠️ Sertifikat fotosuratini biriktirish MAJBURIY!\nIltimos, rasm yuboring:"));
+                    return;
                 }
 
                 Certificate cert = new Certificate();
@@ -918,6 +960,15 @@ public class TelegramBotService {
     }
 
     private void handleFastCertSubmission(long chatId, String text, List<String> fileUrls, String sender) {
+        if (fileUrls.isEmpty()) {
+            bot.execute(new SendMessage(chatId, """
+                ⚠️ **Sertifikat fotosuratini biriktirish MAJBURIY!**
+                
+                Sertifikatni ro'yxatdan o'tkazish uchun fotosuratni biriktirish shart. Iltimos, sertifikat rasmini biriktirib, uning izohiga (caption) ma'lumotlarni yozing yoki fotosuratni botga tashlang.
+                """).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+            return;
+        }
+
         String trimmed = text.trim();
         String[] lines = trimmed.split("\n");
         String firstLine = lines[0].trim();
@@ -1073,6 +1124,15 @@ public class TelegramBotService {
     }
 
     private void handleBatchCertSubmission(long chatId, String[] lines, List<String> fileUrls, String sender) {
+        if (fileUrls.isEmpty()) {
+            bot.execute(new SendMessage(chatId, """
+                ⚠️ **Sertifikat fotosuratini biriktirish MAJBURIY!**
+                
+                Sertifikatni ro'yxatdan o'tkazish uchun fotosurat(lar)ni biriktirib yuboring.
+                """).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+            return;
+        }
+
         String firstLine = lines[0].trim();
 
         // Pattern 1: /certs 9-B
@@ -1113,6 +1173,10 @@ public class TelegramBotService {
                 }
 
                 if (studentName.isBlank() || certDetails.isBlank()) continue;
+                if (!isValidStudentName(studentName)) {
+                    bot.execute(new SendMessage(chatId, "⚠️ '" + studentName + "' haqiqiy o'quvchi ismi sifatida qabul qilinmadi.\nIltimos, haqiqiy familiya va ismni to'liq kiriting (masalan: `Jasur Karimov`)."));
+                    return;
+                }
 
                 Student matchedStudent = FuzzyMatcher.matchStudent(studentName, students);
                 if (matchedStudent == null) {
@@ -1168,7 +1232,11 @@ public class TelegramBotService {
             }
 
             String rawClass = headerParts[1];
-            String rawStudent = headerParts[2];
+            String rawStudent = headerParts[2].trim();
+            if (!isValidStudentName(rawStudent)) {
+                bot.execute(new SendMessage(chatId, "⚠️ '" + rawStudent + "' haqiqiy o'quvchi ismi sifatida qabul qilinmadi.\nIltimos, haqiqiy familiya va ismni to'liq kiriting (masalan: `Jasur Karimov`)."));
+                return;
+            }
 
             List<SchoolClass> classes = classService.getAllClasses();
             SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
@@ -1280,7 +1348,11 @@ public class TelegramBotService {
             return;
         }
         String rawClass = parts[1];
-        String rawStudent = parts[2];
+        String rawStudent = parts[2].trim();
+        if (!isValidStudentName(rawStudent)) {
+            bot.execute(new SendMessage(chatId, "⚠️ O'quvchining haqiqiy F.I.SH. (ism va familiyasi) aniqlanmadi.\nIltimos, haqiqiy familiya va ismni to'liq kiriting (masalan: `Jasur Karimov`)."));
+            return;
+        }
 
         List<SchoolClass> classes = classService.getAllClasses();
         SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);

@@ -419,6 +419,33 @@
           </table>
         </div>
       </div>
+
+      <!-- ZAKOVAT JAMOALARI VA REYTINGI -->
+      <div class="card" style="margin-top:24px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
+          <div>
+            <h3 style="margin:0; font-size:18px; font-weight:700;">🧠 Zakovat Intellektual Ligasi Jamoalari</h3>
+            <p style="margin:4px 0 0; color:var(--text-muted); font-size:13px;">Sinflarning rasmiy Zakovat jamoalari, turlar soni, to'plangan ochkolari va o'rinlari</p>
+          </div>
+          <button class="btn primary small" onclick="openZakovatTeamModal(null)">➕ Yangi jamoa qo'shish</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>O'rni</th>
+                <th>Jamoa nomi</th>
+                <th>Sinfi</th>
+                <th>Jamoa sardori</th>
+                <th>To'plangan ball</th>
+                <th>O'ynalgan turlar</th>
+                <th>Amallar</th>
+              </tr>
+            </thead>
+            <tbody id="zakovatTeamsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
     <!-- 7. TAB: LEADERBOARD (TOP REYTING) -->
@@ -557,6 +584,7 @@
           <p class="cabinet-motto" style="font-size:14px; color:var(--text); font-style:italic;">
             “Maqsadimiz — bir jamoa bo‘lib, maktab hayotini yanada rivojlantirish!”
           </p>
+          <button type="button" class="btn primary small" onclick="openAddMinisterModal()" style="margin-top:12px; align-self:flex-start;">➕ Yangi Vazir / Parlamet a'zosi qo'shish</button>
         </div>
       </div>
 
@@ -1066,23 +1094,59 @@
           <textarea id="editEventDesc" class="form-control" rows="2"></textarea>
         </div>
 
-        <!-- ATTENDANCE SECTION (ONLY WHEN EDITING EXISTING EVENT) -->
+        <!-- ISHTIROK ETUVCHI SINFLAR -->
+        <div class="form-group" style="margin-top:16px;">
+          <label style="font-weight:700; display:block; margin-bottom:6px;">Ishtirok etuvchi sinflar (Eng faol sinf reytingi uchun):</label>
+          <div id="eventClassCheckboxes" style="display:flex; flex-wrap:wrap; gap:8px; padding:10px; background:var(--bg-card); border:1px solid var(--line); border-radius:10px; max-height:110px; overflow-y:auto;"></div>
+          <div style="margin-top:6px; display:flex; gap:8px;">
+            <button type="button" class="btn small" onclick="selectAllEventClasses(true)">Barcha sinflarni belgilash</button>
+            <button type="button" class="btn small" onclick="selectAllEventClasses(false)">Tozalash</button>
+          </div>
+        </div>
+
+        <!-- G'OLIB SINFLAR (MUSOBAQA / TURNIR) -->
+        <div class="form-group" style="background:rgba(37,99,235,0.06); padding:12px; border-radius:10px; border:1px dashed var(--primary); margin-top:14px;">
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:700;">
+            <input type="checkbox" id="editEventHasWinners" onchange="toggleEventWinnersSection(this.checked)">
+            🏆 Tadbirda g'olib sinflar mavjud (Musobaqa / Turnir / Tanlov natijalari)
+          </label>
+          <div id="eventWinnersRow" style="display:none; margin-top:12px; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+            <div>
+              <label style="font-size:12px; font-weight:600; color:#ffd700;">🥇 1-o'rin (G'olib sinf):</label>
+              <select id="editEventWinner1" class="form-control"></select>
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:600; color:#c0c0c0;">🥈 2-o'rin (Sinf):</label>
+              <select id="editEventWinner2" class="form-control"></select>
+            </div>
+            <div>
+              <label style="font-size:12px; font-weight:600; color:#cd7f32;">🥉 3-o'rin (Sinf):</label>
+              <select id="editEventWinner3" class="form-control"></select>
+            </div>
+          </div>
+        </div>
+
+        <!-- ATTENDANCE SECTION (MAKTAB PARLAMENTI VA VAZIRLAR DAVOMATI) -->
         <div id="eventParticipantsSection" style="margin-top:20px; border-top:1px solid var(--line); padding-top:16px; display:none;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-            <h4 style="font-size:15px; font-weight:700;">Ishtirokchilar va Davomat:</h4>
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+            <div>
+              <h4 style="font-size:15px; font-weight:700; margin:0;">🏛 Maktab Parlamenti (Vazirlar) Davomati:</h4>
+              <p style="margin:2px 0 0; font-size:12px; color:var(--text-muted);">Tadbirda mas'ul bo'lgan va qatnashgan parlament a'zolari nazorati</p>
+            </div>
             <div style="display:flex; gap:6px;">
-              <select id="addParticipantStudentSelect" class="form-control" style="width:200px; padding:6px 10px; font-size:13px;"></select>
-              <button class="btn small primary" onclick="addParticipantToEvent()">Qo'shish</button>
+              <button type="button" class="btn small" onclick="addAllMinistersToEvent()" style="background:rgba(16,185,129,0.1); color:#10b981; border:1px solid rgba(16,185,129,0.3);">🏛 Barcha vazirlarni kiritish</button>
+              <select id="addParticipantMinisterSelect" class="form-control" style="width:200px; padding:6px 10px; font-size:13px;"></select>
+              <button type="button" class="btn small primary" onclick="addMinisterParticipant()">Qo'shish</button>
             </div>
           </div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>O'quvchi</th>
+                  <th>Vazir / Mas'ul (F.I.SH.)</th>
                   <th>Sinf</th>
                   <th>Davomat</th>
-                  <th>Natija / Rol</th>
+                  <th>Tadbirdagi roli</th>
                   <th>Amal</th>
                 </tr>
               </thead>
@@ -1334,6 +1398,103 @@
         <div class="modal-foot">
           <button type="button" class="btn" onclick="closeModal('adminMasterPasswordModal')">Bekor qilish</button>
           <button type="submit" class="btn primary">O'zgartirish</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: EDIT / ADD CABINET MINISTER -->
+  <div class="modal-overlay" id="cabinetEditModal">
+    <div class="modal-card" style="max-width:550px;">
+      <div class="modal-head">
+        <h3 id="cabinetEditModalTitle">Vazir / Parlamet a'zosini tahrirlash</h3>
+        <button class="btn-icon" onclick="closeModal('cabinetEditModal')">✕</button>
+      </div>
+      <form id="cabinetEditForm" onsubmit="saveCabinetMember(event)">
+        <div class="modal-body">
+          <input type="hidden" id="editCabinetId">
+          <div class="form-group">
+            <label>F.I.SH. (To'liq ism familiyasi): <span style="color:red;">*</span></label>
+            <input type="text" id="editCabinetFullName" class="form-control" required placeholder="Masalan: Karimov Jasur">
+          </div>
+          <div class="form-group">
+            <label>Lavozimi / Vazirlik nomi:</label>
+            <input type="text" id="editCabinetRoleDisplayName" class="form-control" placeholder="Raqamli texnologiyalar va IT vaziri">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Telefon raqami:</label>
+              <input type="text" id="editCabinetPhone" class="form-control" placeholder="+998 90 123 45 67">
+            </div>
+            <div class="form-group">
+              <label>Telegram manzili:</label>
+              <input type="text" id="editCabinetTelegram" class="form-control" placeholder="@username">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Biriktirilgan sinf:</label>
+              <input type="text" id="editCabinetClassCode" class="form-control" placeholder="9-B yoki butun maktab">
+            </div>
+            <div class="form-group">
+              <label>Holati:</label>
+              <select id="editCabinetActive" class="form-control">
+                <option value="true">Faol</option>
+                <option value="false">Nofaol</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="closeModal('cabinetEditModal')">Bekor qilish</button>
+          <button type="submit" class="btn primary">Saqlash</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: ZAKOVAT TEAM -->
+  <div class="modal-overlay" id="zakovatTeamModal">
+    <div class="modal-card" style="max-width:550px;">
+      <div class="modal-head">
+        <h3 id="zakovatTeamModalTitle">Zakovat Jamoasini tahrirlash</h3>
+        <button class="btn-icon" onclick="closeModal('zakovatTeamModal')">✕</button>
+      </div>
+      <form id="zakovatTeamForm" onsubmit="saveZakovatTeam(event)">
+        <div class="modal-body">
+          <input type="hidden" id="editZakovatTeamId">
+          <div class="form-group">
+            <label>Jamoa nomi: <span style="color:red;">*</span></label>
+            <input type="text" id="editZakovatTeamName" class="form-control" required placeholder="Masalan: Everest, Feniks...">
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>Biriktirilgan sinf: <span style="color:red;">*</span></label>
+              <select id="editZakovatClassSelect" class="form-control" required></select>
+            </div>
+            <div class="form-group">
+              <label>Jamoa sardori (F.I.SH.):</label>
+              <input type="text" id="editZakovatCaptain" class="form-control" placeholder="Jasur Karimov">
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="form-group">
+              <label>To'plagan ochkolari (Ball):</label>
+              <input type="number" step="0.5" id="editZakovatScore" class="form-control" value="0">
+            </div>
+            <div class="form-group">
+              <label>O'ynalgan turlar soni:</label>
+              <input type="number" id="editZakovatRounds" class="form-control" value="1">
+            </div>
+            <div class="form-group">
+              <label>O'rni (Reyting):</label>
+              <input type="number" id="editZakovatRank" class="form-control" value="1">
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="closeModal('zakovatTeamModal')">Bekor qilish</button>
+          <button type="submit" class="btn primary">Saqlash</button>
         </div>
       </form>
     </div>

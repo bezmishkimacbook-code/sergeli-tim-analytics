@@ -8,6 +8,7 @@ public class EventParticipant {
     private String classCode;
     private String attendance;   // QATNASHDI, KELMADI, SABABLI
     private String roleOrResult; // 1-o'rin, Spiker, Ishtirokchi, Tashkilotchi, etc.
+    private boolean isMinister;
 
     public EventParticipant() {}
 
@@ -25,4 +26,6 @@ public class EventParticipant {
     public void setAttendance(String attendance) { this.attendance = attendance; }
     public String getRoleOrResult() { return roleOrResult; }
     public void setRoleOrResult(String roleOrResult) { this.roleOrResult = roleOrResult; }
+    public boolean isMinister() { return isMinister; }
+    public void setMinister(boolean minister) { isMinister = minister; }
 }

@@ -18,6 +18,24 @@ public class EventService {
         this.db = db;
     }
 
+    private SchoolEvent mapEvent(ResultSet rs) throws SQLException {
+        SchoolEvent ev = new SchoolEvent();
+        ev.setId(rs.getLong("id"));
+        ev.setTitle(rs.getString("title"));
+        ev.setCategory(rs.getString("category"));
+        ev.setEventDate(rs.getString("event_date"));
+        ev.setLocation(rs.getString("location"));
+        ev.setDescription(rs.getString("description"));
+        ev.setStatus(rs.getString("status"));
+        try { ev.setParticipantCount(rs.getInt("part_count")); } catch (Exception ignored) {}
+        try { ev.setParticipatingClasses(rs.getString("participating_classes")); } catch (Exception ignored) {}
+        try { ev.setHasWinners(rs.getInt("has_winners") == 1); } catch (Exception ignored) {}
+        try { ev.setWinnerFirst(rs.getString("winner_first")); } catch (Exception ignored) {}
+        try { ev.setWinnerSecond(rs.getString("winner_second")); } catch (Exception ignored) {}
+        try { ev.setWinnerThird(rs.getString("winner_third")); } catch (Exception ignored) {}
+        return ev;
+    }
+
     public List<SchoolEvent> getAllEvents() {
         List<SchoolEvent> list = new ArrayList<>();
         String sql = """
@@ -29,16 +47,7 @@ public class EventService {
              PreparedStatement ps = conn.prepareStatement(sql);
              ResultSet rs = ps.executeQuery()) {
             while (rs.next()) {
-                SchoolEvent ev = new SchoolEvent();
-                ev.setId(rs.getLong("id"));
-                ev.setTitle(rs.getString("title"));
-                ev.setCategory(rs.getString("category"));
-                ev.setEventDate(rs.getString("event_date"));
-                ev.setLocation(rs.getString("location"));
-                ev.setDescription(rs.getString("description"));
-                ev.setStatus(rs.getString("status"));
-                ev.setParticipantCount(rs.getInt("part_count"));
-                list.add(ev);
+                list.add(mapEvent(rs));
             }
         } catch (SQLException e) {
             e.printStackTrace();
@@ -56,16 +65,7 @@ public class EventService {
             ps.setLong(1, id);
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) {
-                    SchoolEvent ev = new SchoolEvent();
-                    ev.setId(rs.getLong("id"));
-                    ev.setTitle(rs.getString("title"));
-                    ev.setCategory(rs.getString("category"));
-                    ev.setEventDate(rs.getString("event_date"));
-                    ev.setLocation(rs.getString("location"));
-                    ev.setDescription(rs.getString("description"));
-                    ev.setStatus(rs.getString("status"));
-                    ev.setParticipantCount(rs.getInt("part_count"));
-                    return ev;
+                    return mapEvent(rs);
                 }
             }
         } catch (SQLException e) {
@@ -76,7 +76,7 @@ public class EventService {
 
     public SchoolEvent saveEvent(SchoolEvent ev) {
         if (ev.getId() == null) {
-            String sql = "INSERT INTO events (title, category, event_date, location, description, status) VALUES (?, ?, ?, ?, ?, ?)";
+            String sql = "INSERT INTO events (title, category, event_date, location, description, status, participating_classes, has_winners, winner_first, winner_second, winner_third) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
                 ps.setString(1, ev.getTitle());
@@ -85,6 +85,11 @@ public class EventService {
                 ps.setString(4, ev.getLocation());
                 ps.setString(5, ev.getDescription());
                 ps.setString(6, ev.getStatus() != null ? ev.getStatus() : "REJALASHTIRILGAN");
+                ps.setString(7, ev.getParticipatingClasses() != null ? ev.getParticipatingClasses() : "");
+                ps.setInt(8, ev.isHasWinners() ? 1 : 0);
+                ps.setString(9, ev.getWinnerFirst() != null ? ev.getWinnerFirst() : "");
+                ps.setString(10, ev.getWinnerSecond() != null ? ev.getWinnerSecond() : "");
+                ps.setString(11, ev.getWinnerThird() != null ? ev.getWinnerThird() : "");
                 ps.executeUpdate();
                 try (ResultSet rs = ps.getGeneratedKeys()) {
                     if (rs.next()) ev.setId(rs.getLong(1));
@@ -93,7 +98,7 @@ public class EventService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE events SET title=?, category=?, event_date=?, location=?, description=?, status=? WHERE id=?";
+            String sql = "UPDATE events SET title=?, category=?, event_date=?, location=?, description=?, status=?, participating_classes=?, has_winners=?, winner_first=?, winner_second=?, winner_third=? WHERE id=?";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, ev.getTitle());
@@ -102,7 +107,12 @@ public class EventService {
                 ps.setString(4, ev.getLocation());
                 ps.setString(5, ev.getDescription());
                 ps.setString(6, ev.getStatus());
-                ps.setLong(7, ev.getId());
+                ps.setString(7, ev.getParticipatingClasses() != null ? ev.getParticipatingClasses() : "");
+                ps.setInt(8, ev.isHasWinners() ? 1 : 0);
+                ps.setString(9, ev.getWinnerFirst() != null ? ev.getWinnerFirst() : "");
+                ps.setString(10, ev.getWinnerSecond() != null ? ev.getWinnerSecond() : "");
+                ps.setString(11, ev.getWinnerThird() != null ? ev.getWinnerThird() : "");
+                ps.setLong(12, ev.getId());
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();
@@ -126,12 +136,12 @@ public class EventService {
     public List<EventParticipant> getParticipants(Long eventId) {
         List<EventParticipant> list = new ArrayList<>();
         String sql = """
-            SELECT ep.*, s.full_name as student_name, c.code as class_code
+            SELECT ep.*, COALESCE(ep.full_name, s.full_name) as st_name, COALESCE(ep.class_code, c.code) as c_code
             FROM event_participants ep
-            JOIN students s ON ep.student_id = s.id
-            JOIN classes c ON s.class_id = c.id
+            LEFT JOIN students s ON ep.student_id = s.id
+            LEFT JOIN classes c ON s.class_id = c.id
             WHERE ep.event_id = ?
-            ORDER BY ep.attendance DESC, s.full_name ASC
+            ORDER BY ep.attendance DESC, st_name ASC
         """;
         try (Connection conn = db.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
@@ -141,11 +151,13 @@ public class EventService {
                     EventParticipant ep = new EventParticipant();
                     ep.setId(rs.getLong("id"));
                     ep.setEventId(rs.getLong("event_id"));
-                    ep.setStudentId(rs.getLong("student_id"));
-                    ep.setStudentName(rs.getString("student_name"));
-                    ep.setClassCode(rs.getString("class_code"));
+                    long stId = rs.getLong("student_id");
+                    if (!rs.wasNull()) ep.setStudentId(stId);
+                    ep.setStudentName(rs.getString("st_name"));
+                    ep.setClassCode(rs.getString("c_code"));
                     ep.setAttendance(rs.getString("attendance"));
                     ep.setRoleOrResult(rs.getString("role_or_result"));
+                    try { ep.setMinister(rs.getInt("is_minister") == 1); } catch (Exception ignored) {}
                     list.add(ep);
                 }
             }
@@ -157,13 +169,16 @@ public class EventService {
 
     public EventParticipant saveParticipant(EventParticipant ep) {
         if (ep.getId() == null) {
-            String sql = "INSERT INTO event_participants (event_id, student_id, attendance, role_or_result) VALUES (?, ?, ?, ?)";
+            String sql = "INSERT INTO event_participants (event_id, student_id, full_name, class_code, attendance, role_or_result, is_minister) VALUES (?, ?, ?, ?, ?, ?, ?)";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
                 ps.setLong(1, ep.getEventId());
-                ps.setLong(2, ep.getStudentId());
-                ps.setString(3, ep.getAttendance() != null ? ep.getAttendance() : "QATNASHDI");
-                ps.setString(4, ep.getRoleOrResult());
+                if (ep.getStudentId() != null) ps.setLong(2, ep.getStudentId()); else ps.setNull(2, Types.INTEGER);
+                ps.setString(3, ep.getStudentName());
+                ps.setString(4, ep.getClassCode());
+                ps.setString(5, ep.getAttendance() != null ? ep.getAttendance() : "QATNASHDI");
+                ps.setString(6, ep.getRoleOrResult());
+                ps.setInt(7, ep.isMinister() ? 1 : 0);
                 ps.executeUpdate();
                 try (ResultSet rs = ps.getGeneratedKeys()) {
                     if (rs.next()) ep.setId(rs.getLong(1));
@@ -172,12 +187,15 @@ public class EventService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE event_participants SET attendance=?, role_or_result=? WHERE id=?";
+            String sql = "UPDATE event_participants SET full_name=?, class_code=?, attendance=?, role_or_result=?, is_minister=? WHERE id=?";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, ep.getAttendance());
-                ps.setString(2, ep.getRoleOrResult());
-                ps.setLong(3, ep.getId());
+                ps.setString(1, ep.getStudentName());
+                ps.setString(2, ep.getClassCode());
+                ps.setString(3, ep.getAttendance());
+                ps.setString(4, ep.getRoleOrResult());
+                ps.setInt(5, ep.isMinister() ? 1 : 0);
+                ps.setLong(6, ep.getId());
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();

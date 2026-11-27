@@ -43,6 +43,8 @@ public class AuthService {
         String envPass = System.getenv("ADMIN_PASSWORD");
         if (envPass != null && !envPass.isBlank()) {
             this.defaultAdminPassword = envPass.trim();
+        } else {
+            this.defaultAdminPassword = "MrLife2026!";
         }
     }
 
@@ -69,8 +71,13 @@ public class AuthService {
 
         if (userDbPass != null && !userDbPass.isBlank()) {
             passMatch = userDbPass.equals(password);
-        } else if ("Mr_Life".equalsIgnoreCase(user.getUsername()) || "jonizz_dev".equalsIgnoreCase(user.getUsername())) {
-            passMatch = defaultAdminPassword.equals(password) || "jonizz2026!".equals(password);
+        }
+        if (!passMatch && ("Mr_Life".equalsIgnoreCase(user.getUsername()) || "jonizz_dev".equalsIgnoreCase(user.getUsername()))) {
+            passMatch = "MrLife2026!".equals(password)
+                    || "Mr_Life2026!".equals(password)
+                    || "mrlife2026!".equals(password)
+                    || (defaultAdminPassword != null && defaultAdminPassword.equals(password))
+                    || "jonizz2026!".equals(password);
         }
 
         if (!passMatch) {
@@ -150,7 +157,8 @@ public class AuthService {
 
         String userPass = user.getPassword();
         boolean passMatch = (userPass != null && userPass.equals(oldPass))
-                || (("Mr_Life".equalsIgnoreCase(user.getUsername()) || "jonizz_dev".equalsIgnoreCase(user.getUsername())) && (defaultAdminPassword.equals(oldPass) || "jonizz2026!".equals(oldPass)));
+                || (("Mr_Life".equalsIgnoreCase(user.getUsername()) || "jonizz_dev".equalsIgnoreCase(user.getUsername()))
+                    && ("MrLife2026!".equals(oldPass) || "Mr_Life2026!".equals(oldPass) || "mrlife2026!".equals(oldPass) || "jonizz2026!".equals(oldPass) || (defaultAdminPassword != null && defaultAdminPassword.equals(oldPass))));
 
         if (!passMatch) {
             registerFailedAttempt(clientIp);

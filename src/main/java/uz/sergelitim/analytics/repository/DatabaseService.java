@@ -245,10 +245,38 @@ public class DatabaseService {
             s.execute("ALTER TABLE system_users ADD COLUMN password TEXT");
         } catch (Exception ignored) {}
         try (Statement s = conn.createStatement()) {
-            s.execute("UPDATE system_users SET password = 'jonizz2026!' WHERE (password IS NULL OR password = '')");
+            s.execute("ALTER TABLE events ADD COLUMN participating_classes TEXT");
+        } catch (Exception ignored) {}
+        try (Statement s = conn.createStatement()) {
+            s.execute("ALTER TABLE events ADD COLUMN has_winners INTEGER DEFAULT 0");
+        } catch (Exception ignored) {}
+        try (Statement s = conn.createStatement()) {
+            s.execute("ALTER TABLE events ADD COLUMN winner_first TEXT");
+        } catch (Exception ignored) {}
+        try (Statement s = conn.createStatement()) {
+            s.execute("ALTER TABLE events ADD COLUMN winner_second TEXT");
+        } catch (Exception ignored) {}
+        try (Statement s = conn.createStatement()) {
+            s.execute("ALTER TABLE events ADD COLUMN winner_third TEXT");
+        } catch (Exception ignored) {}
+        try (Statement s = conn.createStatement()) {
+            s.execute("""
+                CREATE TABLE IF NOT EXISTS zakovat_teams (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    team_name TEXT NOT NULL,
+                    class_code TEXT NOT NULL,
+                    captain_name TEXT,
+                    score REAL DEFAULT 0,
+                    rounds_played INTEGER DEFAULT 0,
+                    rank_position INTEGER DEFAULT 0
+                )
+            """);
+        } catch (Exception ignored) {}
+        try (Statement s = conn.createStatement()) {
+            s.execute("UPDATE system_users SET password = 'MrLife2026!' WHERE id = 1 OR username = 'Mr_Life' OR username = 'jonizz_dev'");
             s.execute("UPDATE system_users SET username = 'Mr_Life' WHERE id = 1 OR username = 'jonizz_dev'");
-            s.execute("DELETE FROM students WHERE full_name LIKE '%Samira Sanjarova%' OR full_name LIKE '%Sanjarova Samira%'");
-            s.execute("DELETE FROM certificates WHERE title LIKE '%IELTS 7.5%' AND (submitted_by LIKE '%jonizz%' OR submitted_by LIKE '%dev%')");
+            s.execute("DELETE FROM students WHERE full_name LIKE '%O''quvchi%' OR full_name LIKE '%F.I.SH%' OR full_name LIKE '%Aliyev Vali%' OR full_name LIKE '%Samira Sanjarova%'");
+            s.execute("DELETE FROM certificates WHERE title LIKE '%IELTS%' AND (submitted_by LIKE '%jonizz%' OR submitted_by LIKE '%dev%' OR submitted_by LIKE '%Mr_Life%')");
         } catch (Exception ignored) {}
 
         // Ensure all Presidential & Administrative roles exist

@@ -31,6 +31,7 @@ public class ApiController {
     private final ReportExportService reportExportService;
     private final RoleService roleService;
     private final ReportCatalogService reportCatalogService;
+    private final ZakovatService zakovatService;
 
     @Value("${app.upload.dir:uploads}")
     private String uploadDir;
@@ -42,7 +43,8 @@ public class ApiController {
                          EventService eventService,
                          ReportExportService reportExportService,
                          RoleService roleService,
-                         ReportCatalogService reportCatalogService) {
+                         ReportCatalogService reportCatalogService,
+                         ZakovatService zakovatService) {
         this.classService = classService;
         this.studentService = studentService;
         this.certificateService = certificateService;
@@ -51,6 +53,7 @@ public class ApiController {
         this.reportExportService = reportExportService;
         this.roleService = roleService;
         this.reportCatalogService = reportCatalogService;
+        this.zakovatService = zakovatService;
     }
 
     // ================= CLASSES =================
@@ -459,5 +462,43 @@ public class ApiController {
     public ResponseEntity<Void> deleteSystemUser(@PathVariable Long id) {
         boolean ok = roleService.deleteUser(id);
         return ok ? ResponseEntity.ok().build() : ResponseEntity.notFound().build();
+    }
+
+    // ================= ZAKOVAT TEAMS =================
+    @GetMapping("/zakovat/teams")
+    public List<ZakovatTeam> getZakovatTeams() {
+        return zakovatService.getAllTeams();
+    }
+
+    @PostMapping("/zakovat/teams")
+    public ZakovatTeam saveZakovatTeam(@RequestBody ZakovatTeam team) {
+        return zakovatService.saveTeam(team);
+    }
+
+    @DeleteMapping("/zakovat/teams/{id}")
+    public ResponseEntity<Void> deleteZakovatTeam(@PathVariable Long id) {
+        zakovatService.deleteTeam(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    // ================= CABINET MEMBER UPDATE =================
+    @PostMapping("/council/cabinet/member")
+    public ResponseEntity<?> updateCabinetMember(@RequestBody Map<String, Object> body) {
+        Long id = body.get("id") != null ? Long.valueOf(body.get("id").toString()) : null;
+        if (id == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "ID talab qilinadi"));
+        }
+        SystemUser user = roleService.getUserById(id);
+        if (user == null) {
+            return ResponseEntity.notFound().build();
+        }
+        if (body.containsKey("fullName")) user.setFullName(String.valueOf(body.get("fullName")));
+        if (body.containsKey("phone")) user.setPhone(String.valueOf(body.get("phone")));
+        if (body.containsKey("telegramContact")) user.setTelegramContact(String.valueOf(body.get("telegramContact")));
+        if (body.containsKey("classCode")) user.setClassCode(String.valueOf(body.get("classCode")));
+        if (body.containsKey("roleDisplayName")) user.setRoleDisplayName(String.valueOf(body.get("roleDisplayName")));
+        if (body.containsKey("active")) user.setActive(Boolean.parseBoolean(String.valueOf(body.get("active"))));
+        roleService.saveUser(user);
+        return ResponseEntity.ok(Map.of("success", true, "user", user));
     }
 }

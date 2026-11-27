@@ -226,6 +226,10 @@ function switchTab(tabId) {
   });
 
   if (tabId === 'overview') renderCharts();
+  if (tabId === 'events') {
+    renderEventsTable();
+    loadZakovatTeams();
+  }
   if (tabId === 'leaderboard') renderLeaderboard();
   if (tabId === 'cabinet') renderCabinetGrid();
   if (tabId === 'catalog') renderReportCatalog();
@@ -281,6 +285,7 @@ async function fetchAllData() {
     renderSystemUsersTable();
     renderCabinetGrid();
     renderReportCatalog();
+    loadZakovatTeams();
     applyRolePermissions();
     populateSelects();
   } catch (err) {
@@ -1274,10 +1279,47 @@ async function deleteBsb(id) {
 }
 
 // ================= EVENTS & ATTENDANCE =================
+function toggleEventWinnersSection(checked) {
+  const row = document.getElementById('eventWinnersRow');
+  if (row) row.style.display = checked ? 'grid' : 'none';
+}
+
+function selectAllEventClasses(check) {
+  document.querySelectorAll('.ev-class-cb').forEach(cb => cb.checked = check);
+}
+
 async function openEventModalForEdit(eventId) {
   document.getElementById('editEventId').value = eventId || '';
   const partSec = document.getElementById('eventParticipantsSection');
   const directBtn = document.getElementById('btnEventExportDirect');
+
+  // Populate class checkboxes
+  const classBox = document.getElementById('eventClassCheckboxes');
+  if (classBox) {
+    classBox.innerHTML = (state.classes || []).map(c => `
+      <label style="display:inline-flex; align-items:center; gap:5px; background:var(--bg); padding:5px 10px; border-radius:6px; font-size:12.5px; cursor:pointer;">
+        <input type="checkbox" class="ev-class-cb" value="${escapeHtml(c.legacyCode || c.code)}" id="evClass_${c.id}">
+        <span>${escapeHtml(c.legacyCode || c.code)}</span>
+      </label>
+    `).join('');
+  }
+
+  // Populate winners options
+  const optHtml = '<option value="">-- Tanlanmagan --</option>' + (state.classes || []).map(c => 
+    `<option value="${escapeHtml(c.legacyCode || c.code)}">${escapeHtml(c.legacyCode || c.code)}</option>`
+  ).join('');
+  ['editEventWinner1', 'editEventWinner2', 'editEventWinner3'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.innerHTML = optHtml;
+  });
+
+  // Populate minister select
+  const minSel = document.getElementById('addParticipantMinisterSelect');
+  if (minSel) {
+    minSel.innerHTML = '<option value="">-- Vazirlardan tanlang --</option>' + (state.cabinet || []).map(m =>
+      `<option value="${m.id}">${escapeHtml(m.fullName)} (${escapeHtml(m.roleDisplayName || m.roleName)})</option>`
+    ).join('');
+  }
 
   if (eventId) {
     document.getElementById('eventModalTitle').textContent = 'Tadbirni tahrirlash va Davomat';
@@ -1290,6 +1332,21 @@ async function openEventModalForEdit(eventId) {
       document.getElementById('editEventLocation').value = ev.location || '';
       document.getElementById('editEventStatus').value = ev.status;
       document.getElementById('editEventDesc').value = ev.description || '';
+
+      // Check participated classes
+      const partClasses = (ev.participatingClasses || '').split(',').map(s => s.trim().toUpperCase());
+      document.querySelectorAll('.ev-class-cb').forEach(cb => {
+        cb.checked = partClasses.includes(cb.value.toUpperCase());
+      });
+
+      // Winners
+      const hasWin = !!ev.hasWinners;
+      const winCheck = document.getElementById('editEventHasWinners');
+      if (winCheck) winCheck.checked = hasWin;
+      toggleEventWinnersSection(hasWin);
+      if (document.getElementById('editEventWinner1')) document.getElementById('editEventWinner1').value = ev.winnerFirst || '';
+      if (document.getElementById('editEventWinner2')) document.getElementById('editEventWinner2').value = ev.winnerSecond || '';
+      if (document.getElementById('editEventWinner3')) document.getElementById('editEventWinner3').value = ev.winnerThird || '';
     }
     partSec.style.display = 'block';
     loadEventParticipants(eventId);
@@ -1300,6 +1357,13 @@ async function openEventModalForEdit(eventId) {
     document.getElementById('editEventLocation').value = '';
     document.getElementById('editEventDesc').value = '';
     document.getElementById('editEventDate').value = new Date().toISOString().split('T')[0];
+    document.querySelectorAll('.ev-class-cb').forEach(cb => cb.checked = false);
+    const winCheck = document.getElementById('editEventHasWinners');
+    if (winCheck) winCheck.checked = false;
+    toggleEventWinnersSection(false);
+    if (document.getElementById('editEventWinner1')) document.getElementById('editEventWinner1').value = '';
+    if (document.getElementById('editEventWinner2')) document.getElementById('editEventWinner2').value = '';
+    if (document.getElementById('editEventWinner3')) document.getElementById('editEventWinner3').value = '';
     partSec.style.display = 'none';
   }
   openModal('eventModal');
@@ -1321,14 +1385,17 @@ async function loadEventParticipants(eventId) {
     const list = await res.json();
 
     if (!list || list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--muted);">Ishtirokchilar qo\'shilmagan.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--muted); padding:20px;">Ishtirokchilar / Parlament a\'zolari hali kiritilmagan. Yuqoridagi "🏛 Barcha vazirlarni kiritish" tugmasini bosing.</td></tr>';
       return;
     }
 
     tbody.innerHTML = list.map(p => `
       <tr>
-        <td><b>${escapeHtml(p.studentName)}</b></td>
-        <td><span class="tag tag-blue">${escapeHtml(p.classCode)}</span></td>
+        <td>
+          <b>${escapeHtml(p.studentName || p.fullName || '')}</b>
+          ${p.isMinister ? '<span class="tag tag-purple" style="font-size:10px; margin-left:6px;">Parlament</span>' : ''}
+        </td>
+        <td><span class="tag tag-blue">${escapeHtml(p.classCode || '-')}</span></td>
         <td>
           <select class="filter-select" style="padding:4px 8px; font-size:12px;" onchange="updateParticipantAttendance(${eventId}, ${p.id}, this.value, '${escapeHtml(p.roleOrResult || '')}')">
             <option value="QATNASHDI" ${p.attendance === 'QATNASHDI' ? 'selected' : ''}>Qatnashdi</option>
@@ -1337,7 +1404,7 @@ async function loadEventParticipants(eventId) {
           </select>
         </td>
         <td>
-          <input type="text" class="form-control" style="padding:4px 8px; font-size:12px;" value="${escapeHtml(p.roleOrResult || '')}" onblur="updateParticipantAttendance(${eventId}, ${p.id}, '${p.attendance}', this.value)" placeholder="1-o'rin / Spiker...">
+          <input type="text" class="form-control" style="padding:4px 8px; font-size:12px;" value="${escapeHtml(p.roleOrResult || '')}" onblur="updateParticipantAttendance(${eventId}, ${p.id}, '${p.attendance}', this.value)" placeholder="Tashkilotchi / Boshlovchi...">
         </td>
         <td>
           <button class="btn small danger" onclick="deleteParticipant(${eventId}, ${p.id})">O'chirish</button>
@@ -1362,21 +1429,58 @@ async function updateParticipantAttendance(eventId, partId, attendance, roleOrRe
   }
 }
 
-async function addParticipantToEvent() {
+async function addMinisterParticipant() {
   const eventId = document.getElementById('editEventId').value;
-  const studentId = document.getElementById('addParticipantStudentSelect').value;
-  if (!eventId || !studentId) return;
+  const ministerId = document.getElementById('addParticipantMinisterSelect').value;
+  if (!eventId || !ministerId) {
+    alert('Iltimos, vazirni tanlang.');
+    return;
+  }
+  const mem = (state.cabinet || []).find(m => m.id === Number(ministerId));
+  if (!mem) return;
 
   try {
     await fetch(`/api/events/${eventId}/participants`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ studentId: Number(studentId), attendance: 'QATNASHDI', roleOrResult: 'Ishtirokchi' })
+      body: JSON.stringify({
+        fullName: mem.fullName,
+        classCode: mem.classCode || 'Parlament',
+        attendance: 'QATNASHDI',
+        roleOrResult: mem.roleDisplayName || 'Tashkilotchi',
+        isMinister: true
+      })
     });
     loadEventParticipants(eventId);
-    showToast('Ishtirokchi qo\'shildi');
+    showToast('✅ Parlament a\'zosi qo\'shildi');
   } catch (err) {
-    showToast('Xatolik');
+    showToast('⚠️ Xatolik');
+  }
+}
+
+async function addAllMinistersToEvent() {
+  const eventId = document.getElementById('editEventId').value;
+  if (!eventId) return;
+  if (!confirm('Barcha maktab parlamenti va vazirlar davomat ro\'yxatiga kiritilsinmi?')) return;
+
+  try {
+    for (const mem of (state.cabinet || [])) {
+      await fetch(`/api/events/${eventId}/participants`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          fullName: mem.fullName,
+          classCode: mem.classCode || 'Parlament',
+          attendance: 'QATNASHDI',
+          roleOrResult: mem.roleDisplayName || 'Tashkilotchi',
+          isMinister: true
+        })
+      });
+    }
+    loadEventParticipants(eventId);
+    showToast('✅ Barcha vazirlar davomatga qo\'shildi');
+  } catch (err) {
+    showToast('⚠️ Xatolik');
   }
 }
 
@@ -1404,6 +1508,14 @@ async function saveEventFromModal() {
     return;
   }
 
+  const participatingClasses = Array.from(document.querySelectorAll('.ev-class-cb:checked'))
+    .map(cb => cb.value)
+    .join(', ');
+  const hasWinners = document.getElementById('editEventHasWinners') ? document.getElementById('editEventHasWinners').checked : false;
+  const winnerFirst = document.getElementById('editEventWinner1') ? document.getElementById('editEventWinner1').value : '';
+  const winnerSecond = document.getElementById('editEventWinner2') ? document.getElementById('editEventWinner2').value : '';
+  const winnerThird = document.getElementById('editEventWinner3') ? document.getElementById('editEventWinner3').value : '';
+
   const payload = {
     id: id ? Number(id) : null,
     title,
@@ -1411,7 +1523,12 @@ async function saveEventFromModal() {
     eventDate: date,
     location,
     status,
-    description: desc
+    description: desc,
+    participatingClasses,
+    hasWinners,
+    winnerFirst,
+    winnerSecond,
+    winnerThird
   };
 
   try {
@@ -1874,6 +1991,7 @@ function renderCabinetGrid() {
           <button class="btn small primary" style="flex:1;" onclick="openMinistryReports('${cat}')">
             Tahliliy hisobotlar
           </button>
+          <button class="btn small" onclick="openEditCabinetModal(${mem.id})">✏️ Tahrirlash</button>
           ${tgLink ? `<a class="btn small" href="${tgLink}" target="_blank" style="text-decoration:none;">Bog'lanish</a>` : ''}
         </div>
       </div>
@@ -2390,5 +2508,208 @@ async function submitMasterPassword(e) {
     showToast('🎉 Bosh analitik (Mr_Life) maxfiy paroli yangilandi!');
   } catch (err) {
     showToast('⚠️ Server bilan aloqa uzildi');
+  }
+}
+
+// ================= CABINET & MINISTERS MANAGEMENT =================
+function openEditCabinetModal(id) {
+  const mem = (state.cabinet || []).find(m => m.id === id);
+  if (!mem) return;
+  document.getElementById('cabinetEditModalTitle').textContent = 'Vazir / Parlament a\'zosini tahrirlash';
+  document.getElementById('editCabinetId').value = mem.id || '';
+  document.getElementById('editCabinetFullName').value = mem.fullName || '';
+  document.getElementById('editCabinetRoleDisplayName').value = mem.roleDisplayName || mem.roleName || '';
+  document.getElementById('editCabinetPhone').value = mem.phone || '';
+  document.getElementById('editCabinetTelegram').value = mem.telegramContact || '';
+  document.getElementById('editCabinetClassCode').value = mem.classCode || '';
+  document.getElementById('editCabinetActive').value = mem.active !== false ? 'true' : 'false';
+  openModal('cabinetEditModal');
+}
+
+function openAddMinisterModal() {
+  document.getElementById('cabinetEditModalTitle').textContent = 'Yangi Vazir / Kengash a\'zosi qo\'shish';
+  document.getElementById('editCabinetId').value = '';
+  document.getElementById('editCabinetFullName').value = '';
+  document.getElementById('editCabinetRoleDisplayName').value = '';
+  document.getElementById('editCabinetPhone').value = '';
+  document.getElementById('editCabinetTelegram').value = '';
+  document.getElementById('editCabinetClassCode').value = '';
+  document.getElementById('editCabinetActive').value = 'true';
+  openModal('cabinetEditModal');
+}
+
+async function saveCabinetMember(e) {
+  if (e) e.preventDefault();
+  const id = document.getElementById('editCabinetId').value;
+  const fullName = document.getElementById('editCabinetFullName').value.trim();
+  const roleDisplayName = document.getElementById('editCabinetRoleDisplayName').value.trim();
+  const phone = document.getElementById('editCabinetPhone').value.trim();
+  const telegramContact = document.getElementById('editCabinetTelegram').value.trim();
+  const classCode = document.getElementById('editCabinetClassCode').value.trim();
+  const active = document.getElementById('editCabinetActive').value === 'true';
+
+  if (!fullName) {
+    alert('F.I.SH. majburiy!');
+    return;
+  }
+
+  const payload = {
+    id: id ? Number(id) : null,
+    fullName,
+    roleDisplayName,
+    phone,
+    telegramContact,
+    classCode,
+    active
+  };
+
+  try {
+    const res = await fetch('/api/council/cabinet/member', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      closeModal('cabinetEditModal');
+      showToast('✅ Parlament tarkibi yangilandi!');
+      const cabRes = await fetch('/api/council/cabinet').then(r => r.json());
+      state.cabinet = cabRes || [];
+      renderCabinetGrid();
+    } else {
+      showToast('⚠️ Saqlashda xatolik yuz berdi');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
+// ================= ZAKOVAT TEAMS MANAGEMENT =================
+let zakovatTeams = [];
+
+async function loadZakovatTeams() {
+  const tbody = document.getElementById('zakovatTeamsTableBody');
+  if (!tbody) return;
+  try {
+    const res = await fetch('/api/zakovat/teams');
+    zakovatTeams = await res.json();
+    renderZakovatTeamsTable();
+  } catch (err) {
+    console.error('Zakovat teams load error', err);
+  }
+}
+
+function renderZakovatTeamsTable() {
+  const tbody = document.getElementById('zakovatTeamsTableBody');
+  if (!tbody) return;
+  if (!zakovatTeams || zakovatTeams.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:24px; color:var(--muted);">Zakovat jamoalari hali kiritilmagan. Yuqoridagi "➕ Yangi jamoa qo\'shish" tugmasini bosing.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = zakovatTeams.map((t, idx) => `
+    <tr>
+      <td><b>#${t.rankPosition || (idx + 1)}</b></td>
+      <td><span style="font-weight:700; color:var(--primary); font-size:14px;">🧠 ${escapeHtml(t.teamName)}</span></td>
+      <td><span class="tag tag-blue">${escapeHtml(t.classCode || '-')}</span></td>
+      <td><b>${escapeHtml(t.captainName || '-')}</b></td>
+      <td><span class="tag tag-green" style="font-size:13px; font-weight:700;">${t.score} ball</span></td>
+      <td>${t.roundsPlayed || 1} ta tur</td>
+      <td>
+        <div style="display:flex; gap:6px;">
+          <button class="btn small" onclick="openZakovatTeamModal(${t.id})">✏️ Tahrir</button>
+          <button class="btn small danger" onclick="deleteZakovatTeam(${t.id})">O'chirish</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openZakovatTeamModal(teamId) {
+  const sel = document.getElementById('editZakovatClassSelect');
+  if (sel) {
+    sel.innerHTML = '<option value="">-- Sinfni tanlang --</option>' + (state.classes || []).map(c =>
+      `<option value="${escapeHtml(c.legacyCode || c.code)}">${escapeHtml(c.legacyCode || c.code)}</option>`
+    ).join('');
+  }
+
+  if (teamId) {
+    const team = zakovatTeams.find(t => t.id === teamId);
+    if (!team) return;
+    document.getElementById('zakovatTeamModalTitle').textContent = 'Zakovat Jamoasini tahrirlash';
+    document.getElementById('editZakovatTeamId').value = team.id;
+    document.getElementById('editZakovatTeamName').value = team.teamName || '';
+    document.getElementById('editZakovatClassSelect').value = team.classCode || '';
+    document.getElementById('editZakovatCaptain').value = team.captainName || '';
+    document.getElementById('editZakovatScore').value = team.score || 0;
+    document.getElementById('editZakovatRounds').value = team.roundsPlayed || 1;
+    document.getElementById('editZakovatRank').value = team.rankPosition || 1;
+  } else {
+    document.getElementById('zakovatTeamModalTitle').textContent = 'Yangi Zakovat Jamoasini kiritish';
+    document.getElementById('editZakovatTeamId').value = '';
+    document.getElementById('editZakovatTeamName').value = '';
+    document.getElementById('editZakovatClassSelect').value = '';
+    document.getElementById('editZakovatCaptain').value = '';
+    document.getElementById('editZakovatScore').value = 0;
+    document.getElementById('editZakovatRounds').value = 1;
+    document.getElementById('editZakovatRank').value = zakovatTeams.length + 1;
+  }
+  openModal('zakovatTeamModal');
+}
+
+async function saveZakovatTeam(e) {
+  if (e) e.preventDefault();
+  const id = document.getElementById('editZakovatTeamId').value;
+  const teamName = document.getElementById('editZakovatTeamName').value.trim();
+  const classCode = document.getElementById('editZakovatClassSelect').value;
+  const captainName = document.getElementById('editZakovatCaptain').value.trim();
+  const score = parseFloat(document.getElementById('editZakovatScore').value) || 0;
+  const roundsPlayed = parseInt(document.getElementById('editZakovatRounds').value) || 1;
+  const rankPosition = parseInt(document.getElementById('editZakovatRank').value) || 1;
+
+  if (!teamName || !classCode) {
+    alert('Jamoa nomi va sinf tanlanishi shart!');
+    return;
+  }
+
+  const payload = {
+    id: id ? Number(id) : null,
+    teamName,
+    classCode,
+    captainName,
+    score,
+    roundsPlayed,
+    rankPosition
+  };
+
+  try {
+    const res = await fetch('/api/zakovat/teams', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      closeModal('zakovatTeamModal');
+      showToast('✅ Zakovat jamoasi saqlandi!');
+      loadZakovatTeams();
+    } else {
+      showToast('⚠️ Saqlashda xatolik');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
+async function deleteZakovatTeam(teamId) {
+  if (!confirm('Haqiqatan ham ushbu Zakovat jamoasini o\'chirmoqchimisiz?')) return;
+  try {
+    const res = await fetch(`/api/zakovat/teams/${teamId}`, { method: 'DELETE' });
+    if (res.ok) {
+      showToast('O\'chirildi');
+      loadZakovatTeams();
+    } else {
+      showToast('Xatolik');
+    }
+  } catch (err) {
+    showToast('Xatolik');
   }
 }

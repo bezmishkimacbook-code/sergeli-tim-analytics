@@ -295,16 +295,20 @@ public class ReportExportService {
                     }
                     rIdx++; // blank
 
-                    sheet1.createRow(rIdx++).createCell(0).setCellValue(String.format("JAMI KO'RSATKICHLAR: Ro'yxatdagilar: %d nafar | Qatnashganlar: %d nafar (%.1f%%) | Qatnashmaganlar: %d nafar",
-                            parts.size(), attended, rate, absent));
-                    sheet1.createRow(rIdx++).createCell(0).setCellValue("ISHTIROK ETGAN SINFLAR (" + distinctClasses.size() + " ta): " + (distinctClasses.isEmpty() ? "Aniqlanmagan" : String.join(", ", distinctClasses)));
+                    if (ev.isHasWinners()) {
+                        sheet1.createRow(rIdx++).createCell(0).setCellValue(String.format("🏆 TADBIR G'OLIBLARI (SINFLAR): 1-o'rin: %s | 2-o'rin: %s | 3-o'rin: %s",
+                                (ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank() ? ev.getWinnerFirst() : "-"),
+                                (ev.getWinnerSecond() != null && !ev.getWinnerSecond().isBlank() ? ev.getWinnerSecond() : "-"),
+                                (ev.getWinnerThird() != null && !ev.getWinnerThird().isBlank() ? ev.getWinnerThird() : "-")));
+                    }
+                    sheet1.createRow(rIdx++).createCell(0).setCellValue("ISHTIROK ETGAN SINFLAR: " + (ev.getParticipatingClasses() != null && !ev.getParticipatingClasses().isBlank() ? ev.getParticipatingClasses() : (distinctClasses.isEmpty() ? "Barcha sinflar" : String.join(", ", distinctClasses))));
                     rIdx++; // blank
 
                     Row shRow = sheet1.createRow(rIdx++);
-                    shRow.createCell(0).setCellValue("ISHTIROK ETGAN SINFLAR KESIMIDA DAVOMAT TAHLILI");
+                    shRow.createCell(0).setCellValue("ISHTIROK ETGAN SINFLAR VA NATIJALARI");
                     shRow.getCell(0).setCellStyle(subHeaderStyle);
 
-                    String[] classHeaders = {"№", "Sinf kodi", "Ro'yxatdan o'tganlar", "Haqiqatda qatnashganlar", "Qatnashmaganlar", "Davomat ko'rsatkichi (%)"};
+                    String[] classHeaders = {"№", "Sinf kodi", "Ishtirok holati", "Natijasi / O'rni"};
                     Row hRow = sheet1.createRow(rIdx++);
                     for (int i = 0; i < classHeaders.length; i++) {
                         Cell c = hRow.createCell(i);
@@ -313,31 +317,31 @@ public class ReportExportService {
                     }
 
                     int cNum = 1;
-                    for (ClassParticipationStat cs : classStats) {
-                        Row row = sheet1.createRow(rIdx++);
-                        row.createCell(0).setCellValue(cNum++);
-                        row.createCell(1).setCellValue(cs.getClassCode());
-                        row.createCell(2).setCellValue(cs.getRegistered());
-                        row.createCell(3).setCellValue(cs.getAttended());
-                        row.createCell(4).setCellValue(cs.getAbsent());
-                        row.createCell(5).setCellValue(String.format("%.1f%%", cs.getRate()));
-                        for (int i = 0; i < 6; i++) row.getCell(i).setCellStyle(dataStyle);
+                    List<String> partClassesList = new ArrayList<>();
+                    if (ev.getParticipatingClasses() != null && !ev.getParticipatingClasses().isBlank()) {
+                        for (String c : ev.getParticipatingClasses().split(",")) if (!c.trim().isBlank()) partClassesList.add(c.trim());
+                    } else {
+                        partClassesList.addAll(distinctClasses);
                     }
 
-                    // Total summary row
-                    Row totRow = sheet1.createRow(rIdx++);
-                    totRow.createCell(0).setCellValue("JAMI");
-                    totRow.createCell(1).setCellValue(distinctClasses.size() + " ta sinf");
-                    totRow.createCell(2).setCellValue(parts.size());
-                    totRow.createCell(3).setCellValue(attended);
-                    totRow.createCell(4).setCellValue(absent);
-                    totRow.createCell(5).setCellValue(String.format("%.1f%%", rate));
-                    for (int i = 0; i < 6; i++) totRow.getCell(i).setCellStyle(dataStyle);
+                    for (String clsCode : partClassesList) {
+                        Row row = sheet1.createRow(rIdx++);
+                        row.createCell(0).setCellValue(cNum++);
+                        row.createCell(1).setCellValue(clsCode);
+                        row.createCell(2).setCellValue("Qatnashdi");
+
+                        String rank = "Ishtirokchi";
+                        if (clsCode.equalsIgnoreCase(ev.getWinnerFirst())) rank = "🥇 1-o'rin";
+                        else if (clsCode.equalsIgnoreCase(ev.getWinnerSecond())) rank = "🥈 2-o'rin";
+                        else if (clsCode.equalsIgnoreCase(ev.getWinnerThird())) rank = "🥉 3-o'rin";
+                        row.createCell(3).setCellValue(rank);
+                        for (int i = 0; i < 4; i++) row.getCell(i).setCellStyle(dataStyle);
+                    }
 
                     for (int i = 0; i < classHeaders.length; i++) sheet1.autoSizeColumn(i);
 
-                    // Sheet 2: Qatnashuvchilar to'liq reyestri
-                    Sheet sheet2 = wb.createSheet("Qatnashuvchilar reyestri");
+                    // Sheet 2: Parlament va mas'ullar reyestri
+                    Sheet sheet2 = wb.createSheet("Parlament va Mas'ullar");
                     int rIdx2 = 0;
 
                     Row t2 = sheet2.createRow(rIdx2++);
@@ -943,75 +947,77 @@ public class ReportExportService {
                 ri.setText("• Tadbir tavsifi: " + ev.getDescription());
                 ri.addBreak();
             }
-            ri.setText(String.format("• Jami ro'yxatga olingan o'quvchilar: %d nafar", parts.size()));
-            ri.addBreak();
-            ri.setText(String.format("• Haqiqatda qatnashganlar (davomat): %d nafar (%.1f%%)", attended, attendanceRate));
-            ri.addBreak();
-            ri.setText(String.format("• Qatnashmagan o'quvchilar soni: %d nafar", absent));
-            ri.addBreak();
-            ri.setText("• Ishtirok etgan sinflar soni va ro'yxati: " + classesSummary);
+            if (ev.isHasWinners()) {
+                ri.setText(String.format("🏆 TADBIR G'OLIBLARI (SINFLAR): 1-o'rin: %s | 2-o'rin: %s | 3-o'rin: %s",
+                        (ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank() ? ev.getWinnerFirst() : "-"),
+                        (ev.getWinnerSecond() != null && !ev.getWinnerSecond().isBlank() ? ev.getWinnerSecond() : "-"),
+                        (ev.getWinnerThird() != null && !ev.getWinnerThird().isBlank() ? ev.getWinnerThird() : "-")));
+                ri.addBreak();
+            }
+            ri.setText("• Ishtirok etgan sinflar: " + (ev.getParticipatingClasses() != null && !ev.getParticipatingClasses().isBlank() ? ev.getParticipatingClasses() : (classesSummary.isBlank() ? "Barcha sinflar" : classesSummary)));
             ri.addBreak();
 
             // 2. Class Breakdown Table
             XWPFParagraph pSecClasses = doc.createParagraph();
             XWPFRun rsc = pSecClasses.createRun();
-            rsc.setText("2. ISHTIROK ETGAN SINFLAR KESIMIDA TAHLIL VA QAMROV METRIKASI");
+            rsc.setText("2. ISHTIROK ETGAN SINFLAR REYESTRI VA NATIJALARI");
             rsc.setBold(true);
             rsc.setFontSize(12);
             rsc.addBreak();
 
-            if (classStats.isEmpty()) {
+            List<String> partClasses = new ArrayList<>();
+            if (ev.getParticipatingClasses() != null && !ev.getParticipatingClasses().isBlank()) {
+                for (String c : ev.getParticipatingClasses().split(",")) {
+                    if (!c.trim().isBlank()) partClasses.add(c.trim());
+                }
+            } else {
+                partClasses.addAll(distinctClasses);
+            }
+
+            if (partClasses.isEmpty()) {
                 XWPFParagraph pEmptyCls = doc.createParagraph();
-                pEmptyCls.createRun().setText("Sinflar bo'yicha ishtirok ma'lumotlari mavjud emas.");
+                pEmptyCls.createRun().setText("Sinflar bo'yicha ishtirok ma'lumotlari kiritilmagan.");
             } else {
                 XWPFTable cTable = doc.createTable();
                 XWPFTableRow cHeaderRow = cTable.getRow(0);
                 cHeaderRow.getCell(0).setText("№");
                 cHeaderRow.addNewTableCell().setText("Sinf kodi");
-                cHeaderRow.addNewTableCell().setText("Ro'yxatdagilar");
-                cHeaderRow.addNewTableCell().setText("Qatnashganlar");
-                cHeaderRow.addNewTableCell().setText("Qatnashmaganlar");
-                cHeaderRow.addNewTableCell().setText("Davomat ko'rsatkichi (%)");
+                cHeaderRow.addNewTableCell().setText("Ishtirok holati");
+                cHeaderRow.addNewTableCell().setText("Natijasi / O'rni");
 
                 int cIdx = 1;
-                for (ClassParticipationStat cs : classStats) {
+                for (String clsCode : partClasses) {
                     XWPFTableRow row = cTable.createRow();
                     row.getCell(0).setText(String.valueOf(cIdx++));
-                    row.getCell(1).setText(cs.getClassCode());
-                    row.getCell(2).setText(String.valueOf(cs.getRegistered()) + " nafar");
-                    row.getCell(3).setText(String.valueOf(cs.getAttended()) + " nafar");
-                    row.getCell(4).setText(String.valueOf(cs.getAbsent()) + " nafar");
-                    row.getCell(5).setText(String.format("%.1f%%", cs.getRate()));
-                }
+                    row.getCell(1).setText(clsCode);
+                    row.getCell(2).setText("Qatnashdi");
 
-                // Summary Row
-                XWPFTableRow totRow = cTable.createRow();
-                totRow.getCell(0).setText("JAMI");
-                totRow.getCell(1).setText(distinctClasses.size() + " ta sinf");
-                totRow.getCell(2).setText(parts.size() + " nafar");
-                totRow.getCell(3).setText(attended + " nafar");
-                totRow.getCell(4).setText(absent + " nafar");
-                totRow.getCell(5).setText(String.format("%.1f%%", attendanceRate));
+                    String rank = "Ishtirokchi";
+                    if (clsCode.equalsIgnoreCase(ev.getWinnerFirst())) rank = "🥇 1-o'rin (G'olib)";
+                    else if (clsCode.equalsIgnoreCase(ev.getWinnerSecond())) rank = "🥈 2-o'rin";
+                    else if (clsCode.equalsIgnoreCase(ev.getWinnerThird())) rank = "🥉 3-o'rin";
+                    row.getCell(3).setText(rank);
+                }
             }
 
-            // 3. Participants Table
+            // 3. Participants Table (Parlament va Tashkilotchilar)
             XWPFParagraph pSec2 = doc.createParagraph();
             XWPFRun rs2 = pSec2.createRun();
-            rs2.setText("3. ISHTIROKCHILARNING TO'LIQ REYESTRI VA DAVOMAT MONITORINGI");
+            rs2.setText("3. MAKTAB PARLAMENTI VA TASHKILOTCHILAR DAVOMATI");
             rs2.setBold(true);
             rs2.setFontSize(12);
             rs2.addBreak();
 
             if (parts.isEmpty()) {
                 XWPFParagraph pEmpty = doc.createParagraph();
-                pEmpty.createRun().setText("Ushbu tadbir bo'yicha hozircha qatnashuvchilar ro'yxatga olinmagan.");
+                pEmpty.createRun().setText("Ushbu tadbir bo'yicha hozircha parlament va mas'ullar davomati qayd etilmagan.");
             } else {
                 XWPFTable table = doc.createTable();
                 XWPFTableRow headerRow = table.getRow(0);
                 headerRow.getCell(0).setText("№");
-                headerRow.addNewTableCell().setText("O'quvchi (F.I.SH.)");
-                headerRow.addNewTableCell().setText("Sinf");
-                headerRow.addNewTableCell().setText("Roli / Natijasi");
+                headerRow.addNewTableCell().setText("Vazir / Mas'ul (F.I.SH.)");
+                headerRow.addNewTableCell().setText("Lavozimi / Sinf");
+                headerRow.addNewTableCell().setText("Tadbirdagi roli");
                 headerRow.addNewTableCell().setText("Davomat holati");
 
                 int idx = 1;
@@ -1020,8 +1026,8 @@ public class ReportExportService {
                     row.getCell(0).setText(String.valueOf(idx++));
                     row.getCell(1).setText(ep.getStudentName() != null ? ep.getStudentName() : "-");
                     row.getCell(2).setText(ep.getClassCode() != null ? ep.getClassCode() : "-");
-                    row.getCell(3).setText(ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Ishtirokchi");
-                    row.getCell(4).setText("QATNASHDI".equalsIgnoreCase(ep.getAttendance()) ? "Qatnashdi" : "Qatnashmadi");
+                    row.getCell(3).setText(ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Mas'ul");
+                    row.getCell(4).setText("QATNASHDI".equalsIgnoreCase(ep.getAttendance()) ? "Qatnashdi" : ep.getAttendance());
                 }
             }
 
@@ -1035,12 +1041,11 @@ public class ReportExportService {
 
             XWPFParagraph pConc = doc.createParagraph();
             XWPFRun rc = pConc.createRun();
-            rc.setText(String.format("Ushbu tadbirda Sergeli TIM ixtisoslashtirilgan maktabining jami %d ta sinfidan %d nafar o'quvchi jalb etildi. Amaldagi davomat ko'rsatkichi %.1f%% ni tashkil qildi. ",
-                    distinctClasses.size(), parts.size(), attendanceRate));
-            if (attendanceRate >= 80.0) {
-                rc.setText("O'quvchilar va sinflarning faollik darajasi yuqori baholanadi. Tadbirda alohida ajralib turgan sinflar va faol tashkilotchi o'quvchilarni Maktab Prezidenti stipendiyasi yoki faxriy yorliq bilan taqdirlash tavsiya etiladi.");
+            rc.setText(String.format("Ushbu tadbirda Sergeli TIM ixtisoslashtirilgan maktabining jami %d ta sinfi jalb etildi. ", partClasses.size()));
+            if (ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank()) {
+                rc.setText(String.format("Tadbir yakunlariga ko'ra %s sinfi mutlaq g'oliblikni qo'lga kiritdi. Faol ishtirok etgan sinflar va tashkilotchi parlament a'zolarini Maktab Prezidenti va ma'muriyati nomidan taqdirlash tavsiya etiladi.", ev.getWinnerFirst()));
             } else {
-                rc.setText(String.format("Ishtirok etmagan %d nafar o'quvchining qatnashmaslik sabablari yuzasidan tegishli sinf rahbarlari hamda Ichki va tashqi ishlar vazirligi tomonidan profilaktik tushuntirish ishlari olib borilishi belgilansin.", absent));
+                rc.setText("Barcha ishtirok etgan sinflar va tashkilotchi maktab parlamenti a'zolarining faollik darajasi yuqori baholanadi.");
             }
             rc.addBreak();
 
