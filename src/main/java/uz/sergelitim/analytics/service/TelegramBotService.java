@@ -146,13 +146,24 @@ public class TelegramBotService {
         String sender = u.message().from().username() != null ? "@" + u.message().from().username() : u.message().from().firstName();
 
         // 1. Check for command /start or /help
-        if (text != null && text.startsWith("/start")) {
-            sendWelcome(chatId);
-            return;
-        }
-        if (text != null && text.startsWith("/help")) {
-            sendHelp(chatId);
-            return;
+        if (text != null) {
+            String t = text.trim();
+            if (t.startsWith("/start")) {
+                sendWelcome(chatId);
+                return;
+            }
+            if (t.startsWith("/help")) {
+                sendHelp(chatId);
+                return;
+            }
+            if (t.equalsIgnoreCase("/top")) {
+                sendTopStudents(chatId);
+                return;
+            }
+            if (t.equalsIgnoreCase("/stats") || t.equalsIgnoreCase("/classes")) {
+                sendClassSelectMenu(chatId);
+                return;
+            }
         }
 
         // 2. Menu buttons handling
@@ -185,6 +196,15 @@ public class TelegramBotService {
                     bot.execute(new SendMessage(chatId, "Jarayon bekor qilindi.").replyMarkup(getMainMenuKeyboard()));
                     return;
                 }
+            }
+        }
+
+        // 2.0 Quick single class code lookup (e.g. "9-B", "9b", "10-A")
+        if (text != null && text.trim().length() <= 8 && !looksLikeCertText(text) && !text.startsWith("/")) {
+            SchoolClass quickClass = FuzzyMatcher.matchClass(text.trim(), classService.getAllClasses());
+            if (quickClass != null) {
+                sendClassStudentsDetails(chatId, quickClass);
+                return;
             }
         }
 
@@ -659,16 +679,21 @@ public class TelegramBotService {
 
     private void sendWelcome(long chatId) {
         String msg = """
-            👋 Assalomu alaykum!
-            
-            Bu **Sergeli TIM (sergelitim.uz)** tahliliy tizimining rasmiy Telegram boti.
-            
-            📌 Bu bot orqali sinf sardorlari o'quvchilarning:
-            • Xalqaro va respublika sertifikatlarini (IELTS, CEFR, SAT, IT va boshqalar)
-            • O'quvchining shaxsiy ishi uchun fotosuratini
-            avtomatik tarzda maktab monitoring bazasiga yuborishlari mumkin.
-            
-            Bot harflar va raqamlardagi barcha xatolarni o'zi to'g'rilab oladi (masalan, `9-Б` deb yozsangiz ham `9-02-A` deb qabul qiladi).
+            👋 **Assalomu alaykum!**
+
+            Bu **Sergeli TIM (sergelitim.uz)** rasmiy analitika va monitoring Telegram boti.
+
+            📌 **Bot imkoniyatlari:**
+            • 📜 Xalqaro va respublika sertifikatlarini yuborish (IELTS, CEFR, SAT, IT, Fan olimpiadalari)
+            • 👤 O'quvchining shaxsiy ishi uchun fotosuratini biriktirish
+            • 📊 Sinf statistikasi va o'quvchilar ro'yxatini ko'rish
+            • 🏆 Maktab bo'yicha eng yaxshi natijalar reytingi
+
+            🚀 **Tezkor boshlash:**
+            Sertifikat rasmini tashlang va izohiga yozing:
+            `9-B Sanjarova Samira IELTS 7.5`
+
+            *(Yoki quyidagi tugmalardan birini tanlang)*
             """;
         bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
     }
@@ -1265,13 +1290,40 @@ public class TelegramBotService {
 
     private void sendClassSelectMenu(long chatId) {
         List<SchoolClass> list = classService.getAllClasses();
-        StringBuilder sb = new StringBuilder("📊 **Sinflar statistikasi:**\n\n");
+        StringBuilder sb = new StringBuilder("📊 **Sergeli TIM — Sinflar tahliliy ko'rsatkichlari:**\n\n");
         for (SchoolClass sc : list) {
-            sb.append("• **").append(sc.getCode()).append("** (").append(sc.getLegacyCode()).append("): ")
-              .append(sc.getStudentCount()).append(" nafar o'quvchi\n");
+            sb.append("🏫 **").append(sc.getCode()).append("** (").append(sc.getLegacyCode()).append(")\n")
+              .append("   👥 O'quvchilar: **").append(sc.getStudentCount()).append(" nafar**")
+              .append(sc.getStreamType() != null && !sc.getStreamType().isBlank() ? " | Yo'nalish: **" + sc.getStreamType() + "**" : "")
+              .append("\n\n");
         }
-        sb.append("\nBatafsil ma'lumot olish uchun sinf kodini yozib yuboring (masalan: `9-B` yoki `11-04-E`).");
-        bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown));
+        sb.append("💡 *Ixtiyoriy sinf o'quvchilari ro'yxatini ko'rish uchun sinf kodini yozib yuboring (masalan: `9-B` yoki `10-A`).*");
+        bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+    }
+
+    private void sendClassStudentsDetails(long chatId, SchoolClass sc) {
+        List<Student> students = studentService.getStudentsByClassId(sc.getId());
+        StringBuilder sb = new StringBuilder();
+        sb.append("🏫 **Sinf:** ").append(sc.getCode()).append(" (").append(sc.getLegacyCode()).append(")\n");
+        sb.append("👥 **Jami o'quvchilar:** ").append(students.size()).append(" nafar\n\n");
+
+        if (students.isEmpty()) {
+            sb.append("Ushbu sinfda hozircha o'quvchilar mavjud emas.\n");
+        } else {
+            sb.append("📋 **O'quvchilar va sertifikatlar ro'yxati:**\n");
+            int idx = 1;
+            for (Student s : students) {
+                sb.append(idx++).append(". **").append(s.getFullName()).append("** — ");
+                if (s.getCertCount() > 0) {
+                    sb.append("🏅 ").append(s.getCertCount()).append(" ta sertifikat");
+                } else {
+                    sb.append("sertifikatsiz");
+                }
+                sb.append(" (Ball: ").append(String.format("%.1f", s.getAvgFinal())).append(")\n");
+            }
+        }
+        sb.append("\n💡 *Ushbu sinf o'quvchisiga sertifikat kiritish uchun:*\n`").append(sc.getLegacyCode()).append(" [Ism] [Sertifikat] [Ball]`");
+        bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
     }
 
     private void sendTopStudents(long chatId) {
@@ -1279,12 +1331,19 @@ public class TelegramBotService {
         StringBuilder sb = new StringBuilder("🏆 **Sergeli TIM — Eng ko'p sertifikatga ega o'quvchilar Top-10:**\n\n");
         int rank = 1;
         for (Student s : tops) {
-            sb.append(rank++).append(". **").append(s.getFullName()).append("** (")
+            String medal = switch (rank) {
+                case 1 -> "🥇";
+                case 2 -> "🥈";
+                case 3 -> "🥉";
+                default -> rank + ".";
+            };
+            sb.append(medal).append(" **").append(s.getFullName()).append("** (")
               .append(s.getClassCode()).append(")\n")
-              .append("   🏅 Sertifikatlar: ").append(s.getCertCount()).append(" ta | Yakuniy ball: ")
-              .append(String.format("%.1f", s.getAvgFinal())).append("\n\n");
+              .append("   📜 Sertifikatlar: **").append(s.getCertCount()).append(" ta** | 📊 O'rtacha ball: **")
+              .append(String.format("%.1f", s.getAvgFinal())).append("**\n\n");
+            rank++;
         }
-        bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown));
+        bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
     }
 
     private String downloadPhotoOrDoc(Update u) {
