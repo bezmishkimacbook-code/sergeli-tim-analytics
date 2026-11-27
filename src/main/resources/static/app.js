@@ -4,6 +4,114 @@ let selectedReportFormat = 'xlsx';
 let certChartInstance = null;
 let bsbChartInstance = null;
 
+// ================= GLOBAL AUTH & FETCH INTERCEPTOR =================
+let authToken = localStorage.getItem('stim_auth_token') || sessionStorage.getItem('stim_auth_token') || '';
+
+const _origFetch = window.fetch;
+window.fetch = async function(url, options = {}) {
+  options.headers = options.headers || {};
+  const token = localStorage.getItem('stim_auth_token') || sessionStorage.getItem('stim_auth_token');
+  if (token) {
+    if (options.headers instanceof Headers) {
+      if (!options.headers.has('Authorization')) options.headers.set('Authorization', 'Bearer ' + token);
+    } else if (Array.isArray(options.headers)) {
+      options.headers.push(['Authorization', 'Bearer ' + token]);
+    } else {
+      if (!options.headers['Authorization']) options.headers['Authorization'] = 'Bearer ' + token;
+    }
+  }
+
+  const response = await _origFetch(url, options);
+  if (response.status === 401 && typeof url === 'string' && !url.includes('/api/auth/')) {
+    logoutAdmin();
+  }
+  return response;
+};
+
+async function checkAuth() {
+  const gate = document.getElementById('securityGate');
+  try {
+    const res = await fetch('/api/auth/status');
+    const data = await res.json();
+    if (data.authenticated) {
+      if (gate) gate.style.display = 'none';
+      initTabs();
+      fetchAllData();
+    } else {
+      if (gate) gate.style.display = 'flex';
+      const pwdInput = document.getElementById('loginPassword');
+      if (pwdInput) setTimeout(() => pwdInput.focus(), 100);
+    }
+  } catch (err) {
+    if (gate) gate.style.display = 'flex';
+  }
+}
+
+async function handleAdminLogin(e) {
+  if (e) e.preventDefault();
+  const username = document.getElementById('loginUsername').value.trim();
+  const password = document.getElementById('loginPassword').value;
+  const remember = document.getElementById('loginRemember').checked;
+  const errBox = document.getElementById('loginError');
+  const btn = document.getElementById('btnLoginSubmit');
+
+  if (errBox) errBox.style.display = 'none';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerText = 'Tekshirilmoqda...';
+  }
+
+  try {
+    const res = await _origFetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username, password, rememberMe: remember })
+    });
+    const data = await res.json();
+    if (res.ok && data.success) {
+      authToken = data.token;
+      if (remember) {
+        localStorage.setItem('stim_auth_token', authToken);
+      } else {
+        sessionStorage.setItem('stim_auth_token', authToken);
+      }
+      const gate = document.getElementById('securityGate');
+      if (gate) {
+        gate.style.opacity = '0';
+        gate.style.transition = 'opacity 0.25s ease';
+        setTimeout(() => gate.style.display = 'none', 250);
+      }
+      initTabs();
+      fetchAllData();
+    } else {
+      if (errBox) {
+        errBox.innerText = data.error || 'Kirish taqiqlangan! Parol noto\'g\'ri.';
+        errBox.style.display = 'block';
+      }
+    }
+  } catch (err) {
+    if (errBox) {
+      errBox.innerText = 'Server bilan aloqa uzildi. Qaytadan urinib ko\'ring.';
+      errBox.style.display = 'block';
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.innerText = 'Xavfsiz tizimga kirish ➔';
+    }
+  }
+}
+
+async function logoutAdmin() {
+  try {
+    await _origFetch('/api/auth/logout', { method: 'POST' });
+  } catch (ignored) {}
+  authToken = '';
+  localStorage.removeItem('stim_auth_token');
+  sessionStorage.removeItem('stim_auth_token');
+  location.reload();
+}
+
 let state = {
   classes: [],
   students: [],
@@ -22,8 +130,7 @@ let state = {
 
 document.addEventListener('DOMContentLoaded', () => {
   initTheme();
-  initTabs();
-  fetchAllData();
+  checkAuth();
 });
 
 // ================= THEME =================
