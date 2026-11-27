@@ -54,6 +54,7 @@ public class TelegramBotService {
 
     // Session state for interactive wizard (chatId -> state)
     private final Map<Long, UserSession> sessions = new ConcurrentHashMap<>();
+    private final Map<Long, Long> lastCertPerUser = new ConcurrentHashMap<>();
 
     // Multi-photo album buffering and sessions
     private static class MediaGroupBuffer {
@@ -162,6 +163,10 @@ public class TelegramBotService {
             }
             if (t.equalsIgnoreCase("/stats") || t.equalsIgnoreCase("/classes")) {
                 sendClassSelectMenu(chatId);
+                return;
+            }
+            if (t.equalsIgnoreCase("/cancel_last") || t.equalsIgnoreCase("/cancel")) {
+                handleCancelLastCert(chatId);
                 return;
             }
         }
@@ -388,6 +393,11 @@ public class TelegramBotService {
         String data = cb.data();
         bot.execute(new AnswerCallbackQuery(cb.id()));
 
+        if ("cancel_last_cert".equals(data)) {
+            handleCancelLastCert(chatId);
+            return;
+        }
+
         MultiPhotoSession ms = multiPhotoSessions.get(chatId);
         if (ms == null) {
             bot.execute(new SendMessage(chatId, "⚠️ Sessiya vaqti tugagan. Rasmlarni qaytadan yuboring."));
@@ -498,6 +508,10 @@ public class TelegramBotService {
         c.setSubmittedBy(sender);
         certificateService.saveCertificate(c);
 
+        if (c.getId() != null) {
+            lastCertPerUser.put(chatId, c.getId());
+        }
+
         String msg = String.format("""
             🎉 **Sertifikat muvaffaqiyatli saqlandi!**
 
@@ -508,6 +522,8 @@ public class TelegramBotService {
             • **Tashkilot:** %s
             • **Rasm:** %s
             • **Holati:** Rasmiy monitoring portaliga joylandi ✅
+
+            💡 *Agar biror ma'lumotda xatolik ketgan bo'lsa, uni quyidagi tugma orqali darhol bekor qilishingiz mumkin:*
             """,
             info.student.getFullName(),
             info.schoolClass.getCode(),
@@ -517,7 +533,31 @@ public class TelegramBotService {
             info.issuer,
             (fileUrl != null && !fileUrl.isBlank()) ? "Biriktirildi 📸" : "Biriktirilmadi (faqat matn)"
         );
-        bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+
+        InlineKeyboardMarkup cancelMarkup = new InlineKeyboardMarkup(
+            new InlineKeyboardButton("❌ Xatolik ketdi (Oxirgisini bekor qilish)").callbackData("cancel_last_cert")
+        );
+        bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(cancelMarkup));
+    }
+
+    private void handleCancelLastCert(long chatId) {
+        Long lastId = lastCertPerUser.get(chatId);
+        if (lastId == null) {
+            bot.execute(new SendMessage(chatId, "ℹ️ Bekor qilish uchun yaqinda kiritilgan sertifikat topilmadi.\nAgar saytdagi ma'lumotni o'zgartirmoqchi bo'lsangiz, tizim administratori (Mr_Life) uni boshqaruv portalida to'g'ridan-to'g'ri tahrirlashi mumkin:\n🌐 http://sergeli-analytics.duckdns.org")
+                    .replyMarkup(getMainMenuKeyboard()));
+            return;
+        }
+
+        boolean ok = certificateService.deleteCertificate(lastId);
+        lastCertPerUser.remove(chatId);
+        if (ok) {
+            bot.execute(new SendMessage(chatId, "🗑 **Oxirgi yuborilgan sertifikat (#" + lastId + ") muvaffaqiyatli bekor qilindi va tizimdan o'chirildi!**\n\nEndi to'g'ri ma'lumotlar bilan qaytadan rasm va izoh yuborishingiz mumkin.")
+                    .parseMode(ParseMode.Markdown)
+                    .replyMarkup(getMainMenuKeyboard()));
+        } else {
+            bot.execute(new SendMessage(chatId, "⚠️ Sertifikatni o'chirishda xatolik yuz berdi yoki u allaqachon o'chirilgan.")
+                    .replyMarkup(getMainMenuKeyboard()));
+        }
     }
 
     public static boolean isValidStudentName(String name) {

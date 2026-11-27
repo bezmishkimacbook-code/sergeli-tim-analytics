@@ -127,17 +127,18 @@ public class CertificateService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE certificates SET category=?, title=?, score=?, issuer=?, issue_date=?, file_url=?, verified=? WHERE id=?";
+            String sql = "UPDATE certificates SET student_id=?, category=?, title=?, score=?, issuer=?, issue_date=?, file_url=?, verified=? WHERE id=?";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, c.getCategory());
-                ps.setString(2, c.getTitle());
-                ps.setString(3, c.getScore());
-                ps.setString(4, c.getIssuer());
-                ps.setString(5, c.getIssueDate());
-                ps.setString(6, c.getFileUrl());
-                ps.setInt(7, c.isVerified() ? 1 : 0);
-                ps.setLong(8, c.getId());
+                ps.setLong(1, c.getStudentId());
+                ps.setString(2, c.getCategory());
+                ps.setString(3, c.getTitle());
+                ps.setString(4, c.getScore());
+                ps.setString(5, c.getIssuer());
+                ps.setString(6, c.getIssueDate());
+                ps.setString(7, c.getFileUrl() != null ? c.getFileUrl() : "");
+                ps.setInt(8, c.isVerified() ? 1 : 0);
+                ps.setLong(9, c.getId());
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();

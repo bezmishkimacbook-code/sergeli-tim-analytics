@@ -108,15 +108,16 @@ public class BsbChsbService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE bsb_chsb SET subject=?, quarter=?, chsb_score=?, total_score=?, recorded_date=? WHERE id=?";
+            String sql = "UPDATE bsb_chsb SET student_id=?, subject=?, quarter=?, chsb_score=?, total_score=?, recorded_date=? WHERE id=?";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, b.getSubject());
-                ps.setInt(2, b.getQuarter());
-                ps.setDouble(3, chsb);
-                ps.setDouble(4, finalScore);
-                ps.setString(5, b.getRecordedDate());
-                ps.setLong(6, b.getId());
+                ps.setLong(1, b.getStudentId());
+                ps.setString(2, b.getSubject());
+                ps.setInt(3, b.getQuarter());
+                ps.setDouble(4, chsb);
+                ps.setDouble(5, finalScore);
+                ps.setString(6, b.getRecordedDate());
+                ps.setLong(7, b.getId());
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();

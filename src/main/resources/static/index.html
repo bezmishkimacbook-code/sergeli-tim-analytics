@@ -920,15 +920,17 @@
   </div>
 
   <!-- ============================================== -->
-  <!-- MODAL 4: ADD CERTIFICATE                       -->
+  <!-- MODAL 4: ADD / EDIT CERTIFICATE                -->
   <!-- ============================================== -->
   <div class="modal-overlay" id="certModal">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>Yangi sertifikat kiritish</h3>
+        <h3 id="certModalTitle">Yangi sertifikat kiritish</h3>
         <button class="btn-icon" onclick="closeModal('certModal')">✕</button>
       </div>
       <div class="modal-body">
+        <input type="hidden" id="editCertId">
+        <input type="hidden" id="editCertExistingFileUrl">
         <div class="form-group">
           <label>O'quvchini tanlang:</label>
           <select id="certStudentSelect" class="form-control"></select>
@@ -969,6 +971,7 @@
           <div class="form-group">
             <label>Sertifikat fayli / skaner:</label>
             <input type="file" id="certFileInput" class="form-control" accept="image/*,application/pdf">
+            <div id="certCurrentFileBox" style="display:none; font-size:12px; margin-top:6px; color:var(--primary);"></div>
           </div>
         </div>
       </div>
@@ -980,15 +983,16 @@
   </div>
 
   <!-- ============================================== -->
-  <!-- MODAL 5: ADD ASSESSMENT (CHSB VA YAKUNIY BALL) -->
+  <!-- MODAL 5: ADD / EDIT ASSESSMENT (CHSB VA YAKUNIY BALL) -->
   <!-- ============================================== -->
   <div class="modal-overlay" id="bsbModal">
     <div class="modal-card">
       <div class="modal-head">
-        <h3>CHSB va Yakuniy bahoni kiritish</h3>
+        <h3 id="bsbModalTitle">CHSB va Yakuniy bahoni kiritish</h3>
         <button class="btn-icon" onclick="closeModal('bsbModal')">✕</button>
       </div>
       <div class="modal-body">
+        <input type="hidden" id="editBsbId">
         <div class="form-group">
           <label>O'quvchini tanlang:</label>
           <select id="bsbStudentSelect" class="form-control"></select>

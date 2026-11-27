@@ -682,7 +682,10 @@ function renderCertsTable() {
         ${c.fileUrl ? `<a href="${c.fileUrl}" target="_blank" class="btn small">Fayl</a>` : '<span style="color:var(--faint); font-size:12px;">Yo\'q</span>'}
       </td>
       <td>
-        <button class="btn small danger" onclick="deleteCertificate(${c.id})">O'chirish</button>
+        <div style="display:flex; gap:6px;">
+          <button class="btn small" onclick="openCertModalForEdit(${c.id})">✏️ Tahrir</button>
+          <button class="btn small danger" onclick="deleteCertificate(${c.id})">O'chirish</button>
+        </div>
       </td>
     </tr>
   `).join('');
@@ -718,7 +721,10 @@ function renderBsbTable() {
       <td><b style="color:var(--accent); font-size:14px;">${b.finalScore || b.totalScore} / 100</b></td>
       <td>${escapeHtml(b.recordedDate || '')}</td>
       <td>
-        <button class="btn small danger" onclick="deleteBsb(${b.id})">O'chirish</button>
+        <div style="display:flex; gap:6px;">
+          <button class="btn small" onclick="openBsbModalForEdit(${b.id})">✏️ Tahrir</button>
+          <button class="btn small danger" onclick="deleteBsb(${b.id})">O'chirish</button>
+        </div>
       </td>
     </tr>
   `).join('');
@@ -856,6 +862,7 @@ async function openStudentDetail(studentId) {
                 <th>Ball</th>
                 <th>Tashkilot</th>
                 <th>Sana</th>
+                <th>Amal</th>
               </tr>
             </thead>
             <tbody>
@@ -866,6 +873,9 @@ async function openStudentDetail(studentId) {
                   <td><span class="tag tag-green">${escapeHtml(c.score || '-')}</span></td>
                   <td>${escapeHtml(c.issuer || '')}</td>
                   <td>${escapeHtml(c.issueDate || '')}</td>
+                  <td>
+                    <button class="btn small" onclick="closeModal('studentDetailModal'); openCertModalForEdit(${c.id})">✏️ Tahrir</button>
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -884,6 +894,7 @@ async function openStudentDetail(studentId) {
                 <th>CHSB (40)</th>
                 <th>Yakuniy ball (100)</th>
                 <th>Sana</th>
+                <th>Amal</th>
               </tr>
             </thead>
             <tbody>
@@ -894,6 +905,9 @@ async function openStudentDetail(studentId) {
                   <td><span class="tag tag-blue">${b.chsbScore} / 40</span></td>
                   <td><b style="color:var(--accent); font-size:13px;">${b.finalScore || b.totalScore} / 100</b></td>
                   <td>${escapeHtml(b.recordedDate || '')}</td>
+                  <td>
+                    <button class="btn small" onclick="closeModal('studentDetailModal'); openBsbModalForEdit(${b.id})">✏️ Tahrir</button>
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -1150,17 +1164,61 @@ async function deleteStudent(id) {
   }
 }
 
-// ================= ADD CERTIFICATE =================
-function openCertModal() {
+// ================= ADD / EDIT CERTIFICATE =================
+function openCertModal(studentId = null) {
+  document.getElementById('certModalTitle').textContent = 'Yangi sertifikat kiritish';
+  document.getElementById('editCertId').value = '';
+  document.getElementById('editCertExistingFileUrl').value = '';
   document.getElementById('certTitleInput').value = '';
   document.getElementById('certScoreInput').value = '';
   document.getElementById('certIssuerInput').value = '';
   document.getElementById('certDateInput').value = new Date().toISOString().split('T')[0];
   document.getElementById('certFileInput').value = '';
+  const fileBox = document.getElementById('certCurrentFileBox');
+  if (fileBox) fileBox.style.display = 'none';
+
+  if (studentId && document.getElementById('certStudentSelect')) {
+    document.getElementById('certStudentSelect').value = String(studentId);
+  }
+  openModal('certModal');
+}
+
+function openCertModalForEdit(certId) {
+  const c = (state.certificates || []).find(item => item.id === certId);
+  if (!c) return;
+
+  document.getElementById('certModalTitle').textContent = `Sertifikatni tahrirlash (#${certId})`;
+  document.getElementById('editCertId').value = String(c.id);
+  document.getElementById('editCertExistingFileUrl').value = c.fileUrl || '';
+
+  if (document.getElementById('certStudentSelect')) {
+    document.getElementById('certStudentSelect').value = String(c.studentId);
+  }
+  if (document.getElementById('certCategorySelect')) {
+    document.getElementById('certCategorySelect').value = c.category || 'BOSHQA';
+  }
+  document.getElementById('certTitleInput').value = c.title || '';
+  document.getElementById('certScoreInput').value = c.score || '';
+  document.getElementById('certIssuerInput').value = c.issuer || '';
+  document.getElementById('certDateInput').value = c.issueDate || new Date().toISOString().split('T')[0];
+  document.getElementById('certFileInput').value = '';
+
+  const fileBox = document.getElementById('certCurrentFileBox');
+  if (fileBox) {
+    if (c.fileUrl) {
+      fileBox.innerHTML = `📁 <b>Mavjud fayl:</b> <a href="${c.fileUrl}" target="_blank" style="color:var(--primary); font-weight:600;">Ochish / Ko'rish</a> <span style="color:var(--muted); font-size:11px;">(Agar yangi fayl tanlamasangiz, ushbu fayl saqlanib qoladi)</span>`;
+      fileBox.style.display = 'block';
+    } else {
+      fileBox.style.display = 'none';
+    }
+  }
+
   openModal('certModal');
 }
 
 async function saveCertificateFromModal() {
+  const id = document.getElementById('editCertId').value;
+  const existingFileUrl = document.getElementById('editCertExistingFileUrl').value;
   const studentId = document.getElementById('certStudentSelect').value;
   const category = document.getElementById('certCategorySelect').value;
   const title = document.getElementById('certTitleInput').value.trim();
@@ -1172,18 +1230,27 @@ async function saveCertificateFromModal() {
     alert('Iltimos, sertifikat nomini kiriting.');
     return;
   }
+  if (!studentId) {
+    alert('Iltimos, o\'quvchini tanlang.');
+    return;
+  }
 
-  let fileUrl = '';
+  let fileUrl = existingFileUrl || '';
   const file = document.getElementById('certFileInput').files[0];
   if (file) {
     const fd = new FormData();
     fd.append('file', file);
-    const upRes = await fetch('/api/certificates/upload', { method: 'POST', body: fd });
-    const upData = await upRes.json();
-    if (upData.fileUrl) fileUrl = upData.fileUrl;
+    try {
+      const upRes = await fetch('/api/certificates/upload', { method: 'POST', body: fd });
+      const upData = await upRes.json();
+      if (upData.fileUrl) fileUrl = upData.fileUrl;
+    } catch (e) {
+      console.warn('File upload failed', e);
+    }
   }
 
   const payload = {
+    id: id ? Number(id) : null,
     studentId: Number(studentId),
     category: category,
     title: title,
@@ -1192,20 +1259,24 @@ async function saveCertificateFromModal() {
     issueDate: date,
     fileUrl: fileUrl,
     verified: true,
-    submittedBy: 'Admin'
+    submittedBy: id ? 'Tahrirlandi (Admin)' : 'Admin'
   };
 
   try {
-    await fetch('/api/certificates', {
+    const res = await fetch('/api/certificates', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    closeModal('certModal');
-    showToast('✅ Sertifikat muvaffaqiyatli saqlandi!');
-    fetchAllData();
+    if (res.ok) {
+      closeModal('certModal');
+      showToast(id ? '✅ Sertifikat muvaffaqiyatli tahrirlandi!' : '✅ Yangi sertifikat muvaffaqiyatli saqlandi!');
+      fetchAllData();
+    } else {
+      showToast('⚠️ Sertifikatni saqlashda xatolik yuz berdi');
+    }
   } catch (err) {
-    showToast('⚠️ Sertifikatni saqlashda xatolik');
+    showToast('⚠️ Tarmoq xatosi');
   }
 }
 
@@ -1221,16 +1292,46 @@ async function deleteCertificate(id) {
 }
 
 // ================= ADD / EDIT ASSESSMENT =================
-function openBsbModal() {
+function openBsbModal(studentId = null) {
+  document.getElementById('bsbModalTitle').textContent = 'CHSB va Yakuniy bahoni kiritish';
+  document.getElementById('editBsbId').value = '';
   const chsb = document.getElementById('chsbScoreInput');
   const final = document.getElementById('finalScoreInput');
   if (chsb) chsb.value = '';
   if (final) final.value = '';
   document.getElementById('bsbDateInput').value = new Date().toISOString().split('T')[0];
+
+  if (studentId && document.getElementById('bsbStudentSelect')) {
+    document.getElementById('bsbStudentSelect').value = String(studentId);
+  }
+  openModal('bsbModal');
+}
+
+function openBsbModalForEdit(bsbId) {
+  const b = (state.bsbList || []).find(item => item.id === bsbId);
+  if (!b) return;
+
+  document.getElementById('bsbModalTitle').textContent = `Bahoni tahrirlash (#${bsbId})`;
+  document.getElementById('editBsbId').value = String(b.id);
+
+  if (document.getElementById('bsbStudentSelect')) {
+    document.getElementById('bsbStudentSelect').value = String(b.studentId);
+  }
+  if (document.getElementById('bsbSubjectSelect')) {
+    document.getElementById('bsbSubjectSelect').value = b.subject;
+  }
+  if (document.getElementById('bsbQuarterSelect')) {
+    document.getElementById('bsbQuarterSelect').value = String(b.quarter);
+  }
+  document.getElementById('chsbScoreInput').value = b.chsbScore != null ? b.chsbScore : '';
+  document.getElementById('finalScoreInput').value = (b.finalScore != null ? b.finalScore : b.totalScore) || '';
+  document.getElementById('bsbDateInput').value = b.recordedDate || new Date().toISOString().split('T')[0];
+
   openModal('bsbModal');
 }
 
 async function saveBsbFromModal() {
+  const id = document.getElementById('editBsbId').value;
   const studentId = document.getElementById('bsbStudentSelect').value;
   const subject = document.getElementById('bsbSubjectSelect').value;
   const quarter = document.getElementById('bsbQuarterSelect').value;
@@ -1244,6 +1345,7 @@ async function saveBsbFromModal() {
   }
 
   const payload = {
+    id: id ? Number(id) : null,
     studentId: Number(studentId),
     subject: subject,
     quarter: Number(quarter),
@@ -1254,16 +1356,20 @@ async function saveBsbFromModal() {
   };
 
   try {
-    await fetch('/api/bsb', {
+    const res = await fetch('/api/bsb', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
-    closeModal('bsbModal');
-    showToast('Baho muvaffaqiyatli saqlandi!');
-    fetchAllData();
+    if (res.ok) {
+      closeModal('bsbModal');
+      showToast(id ? '✅ Baho muvaffaqiyatli tahrirlandi!' : '✅ Baho muvaffaqiyatli saqlandi!');
+      fetchAllData();
+    } else {
+      showToast('⚠️ Bahoni saqlashda xatolik yuz berdi');
+    }
   } catch (err) {
-    showToast('Bahoni saqlashda xatolik yuz berdi');
+    showToast('⚠️ Bahoni saqlashda tarmoq xatosi');
   }
 }
 
