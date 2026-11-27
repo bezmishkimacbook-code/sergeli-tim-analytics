@@ -126,6 +126,10 @@ public class RoleService {
     }
 
     // ================= SYSTEM USERS =================
+    public List<SystemUser> getCabinetMembers() {
+        return getAllUsers();
+    }
+
     public List<SystemUser> getAllUsers() {
         List<SystemUser> list = new ArrayList<>();
         String sql = """

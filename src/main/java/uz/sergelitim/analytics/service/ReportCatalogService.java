@@ -95,10 +95,10 @@ public class ReportCatalogService {
         // ====================================================
         // 3. VAZIRLAR FAOLIYATI VA PREZIDENTLIK KENGASHI (KPI)
         // ====================================================
-        addReport("CAB-01", "Maktab Prezidentlik Tarkibi va Vazirlar Mahkamasi umumiy KPI hisoboti",
-                "VAZIRLIK", "Vazirlar Faoliyati", "Maktab prezidenti",
-                "Prezident A. Jabborov, Bosh vazir S. Ruziyeva va 8 ta vazirlikning umumiy faollik ko'rsatkichi, tashabbuslari va ijro intizomi reytingi.",
-                List.of("Vazirlik nomi", "Vazir F.I.SH.", "Faol loyihalar soni", "Muddati bajarilgan topshiriqlar %", "KPI ko'rsatkichi"), "school");
+        addReport("CAB-01", "Maktab Parlamenti va Vazirlar Mahkamasi umumiy faoliyat hisoboti",
+                "VAZIRLIK", "Vazirlar Faoliyati", "Maktab ma'muriyati",
+                "Maktab parlamenti, Bosh vazir va barcha vazirliklarning umumiy faollik ko'rsatkichi, tashabbuslari va ijro intizomi reytingi.",
+                List.of("Vazirlik nomi", "Vazir / Mas'ul (F.I.SH.)", "Telefon", "Sinf", "Holati"), "school");
 
         addReport("CAB-02", "Vazirliklar kesimida topshiriqlar ijrosi va choraklik rejalar auditi",
                 "VAZIRLIK", "Vazirlar Faoliyati", "Bosh vazir",

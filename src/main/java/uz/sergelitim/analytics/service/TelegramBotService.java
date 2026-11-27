@@ -223,14 +223,14 @@ public class TelegramBotService {
                 return;
             } else {
                 String err = "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar to'liq aniqlanmadi.") +
-                        "\n\nMarhamat, quyidagi ko'rinishda yuboring:\n`9-B O'quvchi F.I.SH. IELTS 7.5`\n\nYoki bekor qilish uchun '❌ Bekor qilish' ni bosing.";
+                        "\n\nMarhamat, quyidagi ko'rinishda yuboring:\n`9-B [Familiya Ism] IELTS 7.5`\n\nYoki bekor qilish uchun '❌ Bekor qilish' ni bosing.";
                 bot.execute(new SendMessage(chatId, err).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
                 return;
             }
         }
 
         // 2.2 Template check: /cert alone
-        if (text != null && (text.trim().equalsIgnoreCase("/cert") || text.trim().equalsIgnoreCase("/certs"))) {
+        if (text != null && text.trim().matches("(?i)^/certs?(@[a-zA-Z0-9_]+)?$")) {
             sendCertGuide(chatId);
             return;
         }
@@ -248,7 +248,7 @@ public class TelegramBotService {
             return;
         }
 
-        // 5. Fast Photo submission format: /photo 9-b Samira (with photo attached)
+        // 5. Fast Photo submission format: /photo 9-b [Familiya Ism] (with photo attached)
         String msgContent = text != null ? text : caption;
         if (msgContent != null && msgContent.toLowerCase().startsWith("/photo") && u.message().photo() != null) {
             handleFastPhotoSubmission(chatId, msgContent, u);
@@ -276,11 +276,11 @@ public class TelegramBotService {
                     **Namuna (ustun shaklida):**
                     `/cert`
                     `Sinf: 9-B`
-                    `O'quvchi: O'quvchi F.I.SH.`
+                    `O'quvchi: [O'quvchi familiyasi va ismi]`
                     `Sertifikat: IELTS 7.5`
                     `Ball: 7.5`
 
-                    *(Yoki qisqa: `9-B O'quvchi F.I.SH. IELTS 7.5`)*
+                    *(Yoki qisqa: `9-B [Familiya Ism] IELTS 7.5`)*
                     """;
                 bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
                 return;
@@ -357,7 +357,7 @@ public class TelegramBotService {
                     handleFastCertSubmission(buf.chatId, caption, fileUrls, buf.sender);
                     return;
                 } else {
-                    // Caption has something like "9-B Samira Sanjarova"
+                    // Caption has something like "9-B Jasur Karimov"
                     saveAllCertsToOneStudent(buf.chatId, caption, fileUrls, buf.sender);
                     return;
                 }
@@ -406,7 +406,7 @@ public class TelegramBotService {
 
         if ("album_one_student".equals(data)) {
             ms.mode = "ONE_STUDENT";
-            String prompt = String.format("📌 Ushbu barcha **%d ta** sertifikat qaysi sinf va o'quvchiga tegishli?\nMasalan: `9-B O'quvchi F.I.SH.`", ms.fileUrls.size());
+            String prompt = String.format("📌 Ushbu barcha **%d ta** sertifikat qaysi sinf va o'quvchiga tegishli?\nMasalan: `9-B [Familiya Ism]`", ms.fileUrls.size());
             bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
         } else if ("album_multi_students".equals(data)) {
             ms.mode = "EACH_STUDENT";
@@ -424,7 +424,7 @@ public class TelegramBotService {
         }
 
         String fileUrl = ms.fileUrls.get(ms.currentIndex);
-        String prompt = String.format("📌 **%d / %d rasm**:\nUshbu sertifikat kimniki? (Sinf, o'quvchi va yo'nalish)\nMasalan: `9-B O'quvchi F.I.SH. - IELTS 7.5`",
+        String prompt = String.format("📌 **%d / %d rasm**:\nUshbu sertifikat kimniki? (Sinf, o'quvchi va yo'nalish)\nMasalan: `9-B [Familiya Ism] - IELTS 7.5`",
                 (ms.currentIndex + 1), ms.fileUrls.size());
 
         try {
@@ -477,18 +477,18 @@ public class TelegramBotService {
             1️⃣ **Bitta sertifikat (Ustun shaklida):**
             `/cert`
             `Sinf: 9-B`
-            `O'quvchi: O'quvchi F.I.SH.`
+            `O'quvchi: [Familiya Ism]`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
             2️⃣ **Bitta sertifikat (Qisqa format):**
-            `9-B O'quvchi F.I.SH. IELTS 7.5`
+            `9-B [Familiya Ism] IELTS 7.5`
 
             3️⃣ **👥 Bir nechta o'quvchini bir martada yuborish (Starostalar uchun):**
             `/certs 9-B`
-            `1. 1-o'quvchi F.I.SH. - IELTS 7.5`
-            `2. 2-o'quvchi F.I.SH. - SAT 1400`
-            `3. 3-o'quvchi F.I.SH. - Milliy B2`
+            `1. [Familiya Ism] - IELTS 7.5`
+            `2. [Familiya Ism] - SAT 1400`
+            `3. [Familiya Ism] - Milliy B2`
 
             💡 *Faqat fotosuratning o'zini yuborsangiz ham, bot sizdan o'quvchi ismini so'rab oladi.*
             """;
@@ -569,6 +569,7 @@ public class TelegramBotService {
         if (lower.contains("f.i.sh") || lower.contains("fish") || lower.contains("o'quvchi")
                 || lower.contains("oquvchi") || lower.contains("namuna") || lower.contains("example")
                 || lower.contains("test") || lower.contains("admin") || lower.contains("talaba")
+                || lower.contains("familiya") || lower.contains("ism")
                 || lower.contains("birinchi") || lower.contains("ikkinchi") || lower.contains("uchinchi")
                 || lower.contains("sertifikat") || lower.contains("ball") || lower.contains("sat")
                 || lower.contains("ielts") || lower.contains("cefr") || lower.contains("sinf")) {
@@ -772,7 +773,7 @@ public class TelegramBotService {
 
             🚀 **Tezkor boshlash:**
             Sertifikat rasmini tashlang va izohiga yozing:
-            `9-B O'quvchi F.I.SH. IELTS 7.5`
+            `9-B [Familiya Ism] IELTS 7.5`
 
             *(Yoki quyidagi tugmalardan birini tanlang)*
             """;
@@ -787,22 +788,22 @@ public class TelegramBotService {
             Sertifikat fotosuratini biriktirib, izohiga quyidagicha yozing:
             `/cert`
             `Sinf: 9-B`
-            `O'quvchi: O'quvchi F.I.SH.`
+            `O'quvchi: [Familiya Ism]`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
             🔹 **2-usul: Bir qatorli qisqa format (Eng tez):**
-            `9-B O'quvchi F.I.SH. IELTS 7.5`
+            `9-B [Familiya Ism] IELTS 7.5`
 
             🔹 **3-usul: 👥 Butun sinf / Bir nechta o'quvchi (Starostalar uchun):**
-            Rasm(lar) bilan yoki shunchaki matn ko'rinishida yuboring:
+            Rasmlarni biriktirib (albom shaklida), izohiga yozing:
             `/certs 9-B`
-            `1. 1-o'quvchi F.I.SH. - IELTS 7.5`
-            `2. 2-o'quvchi F.I.SH. - SAT 1400`
-            `3. 3-o'quvchi F.I.SH. - Milliy B2`
+            `1. [Familiya Ism] - IELTS 7.5`
+            `2. [Familiya Ism] - SAT 1400`
+            `3. [Familiya Ism] - Milliy B2`
 
             🔹 **4-usul: 👤 Bitta o'quvchining bir nechta sertifikati:**
-            `/cert 9-B O'quvchi F.I.SH.`
+            `/cert 9-B [Familiya Ism]`
             `1. IELTS 7.5`
             `2. SAT 1400`
 
@@ -810,7 +811,7 @@ public class TelegramBotService {
             Fotosuratni izohsiz tashlasangiz, bot sizdan ma'lumotlarni so'rab oladi.
 
             🔹 **6-usul: O'quvchining shaxsiy fotosurati:**
-            `/photo 9-B O'quvchi F.I.SH.`
+            `/photo 9-B [Familiya Ism]`
             """;
         bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
     }
@@ -835,18 +836,19 @@ public class TelegramBotService {
             Sertifikat fotosuratini biriktirib, izohiga yozing:
             `/cert`
             `Sinf: 9-B`
-            `O'quvchi: O'quvchi F.I.SH.`
+            `O'quvchi: [Familiya Ism]`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
             2️⃣ **Qisqa ko'rinishda (Eng tez):**
-            `9-B O'quvchi F.I.SH. IELTS 7.5`
+            `9-B [Familiya Ism] IELTS 7.5`
 
             3️⃣ **👥 Bir nechta o'quvchini bir martada yuborish (Starostalar uchun):**
+            Bir nechta rasmni biriktirib izohiga yozing:
             `/certs 9-B`
-            `1. 1-o'quvchi F.I.SH. - IELTS 7.5`
-            `2. 2-o'quvchi F.I.SH. - SAT 1400`
-            `3. 3-o'quvchi F.I.SH. - Milliy B2`
+            `1. [Familiya Ism] - IELTS 7.5`
+            `2. [Familiya Ism] - SAT 1400`
+            `3. [Familiya Ism] - Milliy B2`
 
             4️⃣ **Avval rasmni yuborish:**
             Rasmni shunchaki tashlang, bot sizdan ma'lumotlarni so'rab oladi.
@@ -1044,23 +1046,23 @@ public class TelegramBotService {
             bot.execute(new SendMessage(chatId, """
                 ⚠️ **Format bo'yicha yo'riqnoma:**
                 
-                **1) Bitta sertifikat:**
+                **1) Bitta sertifikat (Fotosurat ilova qiling):**
                 /cert
                 Sinf: 9-B
-                O'quvchi: O'quvchi F.I.SH.
+                O'quvchi: [Familiya Ism]
                 Sertifikat: IELTS Academic 7.5
                 Ball: 7.5
                 
                 **2) Bitta o'quvchiga bir nechta sertifikat:**
-                /cert 9-B O'quvchi F.I.SH.
+                /cert 9-B [Familiya Ism]
                 1. IELTS Academic 7.5
                 2. SAT 1400
                 3. IT Python sertifikati
                 
                 **3) Butun sinf bo'yicha bir martada (Ommaviy):**
                 /certs 9-B
-                1. 1-o'quvchi F.I.SH. - IELTS 7.5
-                2. 2-o'quvchi F.I.SH. - SAT 1400
+                1. [Familiya Ism] - IELTS 7.5
+                2. [Familiya Ism] - SAT 1400
                 3. 3-o'quvchi F.I.SH. - Milliy sertifikat B2
                 """).parseMode(ParseMode.Markdown));
             return;
@@ -1262,7 +1264,7 @@ public class TelegramBotService {
             return;
         }
 
-        // Pattern 2: /cert 9-B Samira Sanjarova
+        // Pattern 2: /cert 9-B [Familiya Ism]
         // Multiple certs for this one student
         if (firstLine.toLowerCase().startsWith("/cert ")) {
             String[] headerParts = firstLine.split("\\s+", 3);
@@ -1336,7 +1338,7 @@ public class TelegramBotService {
     private boolean saveSingleCertFromText(long chatId, String text, String fileUrl, String sender) {
         ParsedCertInfo info = parseCertInfo(text);
         if (!info.valid) {
-            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B O'quvchi F.I.SH. IELTS 7.5`"));
+            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B [Familiya Ism] IELTS 7.5`"));
             return false;
         }
         saveParsedCert(chatId, info, fileUrl, sender);
@@ -1346,7 +1348,7 @@ public class TelegramBotService {
     private void saveAllCertsToOneStudent(long chatId, String text, List<String> fileUrls, String sender) {
         ParsedCertInfo info = parseCertInfo(text);
         if (!info.valid) {
-            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B O'quvchi F.I.SH.`"));
+            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B [Familiya Ism]`"));
             return;
         }
 
@@ -1384,13 +1386,13 @@ public class TelegramBotService {
     private void handleFastPhotoSubmission(long chatId, String caption, Update u) {
         String[] parts = caption.trim().split("\\s+", 3);
         if (parts.length < 3) {
-            bot.execute(new SendMessage(chatId, "⚠️ Foydalanish: rasmni yuborib izohiga `/photo [sinf] [ism]` yozing. Masalan:\n`/photo 9-B O'quvchi F.I.SH.`"));
+            bot.execute(new SendMessage(chatId, "⚠️ Foydalanish: rasmni yuborib izohiga `/photo [sinf] [ism]` yozing. Masalan:\n`/photo 9-B [Familiya Ism]`"));
             return;
         }
         String rawClass = parts[1];
         String rawStudent = parts[2].trim();
         if (!isValidStudentName(rawStudent)) {
-            bot.execute(new SendMessage(chatId, "⚠️ O'quvchining haqiqiy F.I.SH. (ism va familiyasi) aniqlanmadi.\nIltimos, haqiqiy familiya va ismni to'liq kiriting (masalan: `Jasur Karimov`)."));
+            bot.execute(new SendMessage(chatId, "⚠️ O'quvchining haqiqiy familiya va ismi to'liq aniqlanmadi.\nIltimos, o'quvchining familiyasi va ismini to'liq kiriting (kamida 2 so'z)."));
             return;
         }
 

@@ -182,7 +182,10 @@ function initTheme() {
 }
 
 // ================= TABS =================
+let tabsInitialized = false;
 function initTabs() {
+  if (tabsInitialized) return;
+  tabsInitialized = true;
   const pills = document.querySelectorAll('.tb-pills .pill-btn');
   pills.forEach(btn => {
     btn.addEventListener('click', () => {
@@ -338,6 +341,15 @@ function updateKpis() {
 }
 
 function renderCharts() {
+  if (certChartInstance) {
+    try { certChartInstance.destroy(); } catch (e) {}
+    certChartInstance = null;
+  }
+  if (bsbChartInstance) {
+    try { bsbChartInstance.destroy(); } catch (e) {}
+    bsbChartInstance = null;
+  }
+
   const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
   const textColor = isDark ? '#8e8e93' : '#6e6e73';
   const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
@@ -604,7 +616,7 @@ function renderStudentsTable() {
   const gradeFilter = document.getElementById('studentGradeFilter').value;
 
   const filtered = state.students.filter(s => {
-    if (search && !s.fullName.toLowerCase().includes(search)) return false;
+    if (search && !(s.fullName || '').toLowerCase().includes(search)) return false;
     if (classFilter && String(s.classId) !== String(classFilter)) return false;
     if (gradeFilter && (!s.classCode || !s.classCode.startsWith(gradeFilter + '-'))) return false;
     return true;
@@ -658,7 +670,7 @@ function renderCertsTable() {
 
   const filtered = state.certificates.filter(c => {
     if (catFilter && c.category !== catFilter) return false;
-    if (search && !(c.title.toLowerCase().includes(search) || (c.studentName && c.studentName.toLowerCase().includes(search)))) return false;
+    if (search && !((c.title || '').toLowerCase().includes(search) || ((c.studentName || '').toLowerCase().includes(search)))) return false;
     return true;
   });
 
@@ -2203,7 +2215,27 @@ function setCatalogFilter(cat) {
 async function downloadCatalogReport(code, fmt) {
   const rep = state.reportCatalog.find(r => r.code === code);
   const title = rep ? rep.title : 'hisobot';
+  const cat = rep ? (rep.category || '').toUpperCase() : '';
   showToast(`Yuklab olinmoqda: ${code} (${fmt.toUpperCase()})...`);
+
+  // Tailor flags strictly based on category so tables do not mix up
+  let incStudents = false;
+  let incCerts = false;
+  let incBsb = false;
+  let incEvents = false;
+
+  if (cat === 'CHSB') {
+    incBsb = true;
+  } else if (cat === 'SERTIFIKAT' || (rep && rep.code && rep.code.startsWith('CERT'))) {
+    incCerts = true;
+  } else if (cat === 'TADBIR' || cat === 'SPORT' || cat === 'ZAKOVAT' || (rep && rep.targetScope === 'event')) {
+    incEvents = true;
+  } else if (cat === 'VAZIRLIK') {
+    // Cabinet specialized export
+  } else {
+    // General school export
+    incStudents = true;
+  }
 
   try {
     const res = await fetch('/api/reports/download', {
@@ -2214,10 +2246,10 @@ async function downloadCatalogReport(code, fmt) {
         reportTitle: title,
         format: fmt,
         scope: rep ? rep.targetScope : 'school',
-        incStudentList: true,
-        incCertificates: true,
-        incBsb: true,
-        incEvents: true,
+        incStudentList: incStudents,
+        incCertificates: incCerts,
+        incBsb: incBsb,
+        incEvents: incEvents,
         incOfficialHeader: true,
         incStarastaInfo: true
       })
@@ -2352,22 +2384,37 @@ async function openReportPreview(code) {
 
 // ================= MODAL HELPERS =================
 function openModal(id) {
-  document.getElementById(id).classList.add('open');
+  const el = document.getElementById(id);
+  if (el) el.classList.add('open');
 }
 
 function closeModal(id) {
-  document.getElementById(id).classList.remove('open');
+  const el = document.getElementById(id);
+  if (el) el.classList.remove('open');
 }
+
+// Close modals on Escape key or backdrop click
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+  }
+});
+document.addEventListener('click', (e) => {
+  if (e.target && e.target.classList && e.target.classList.contains('modal-overlay')) {
+    e.target.classList.remove('open');
+  }
+});
 
 function showToast(msg) {
   const t = document.getElementById('toastMessage');
+  if (!t) return;
   t.textContent = msg;
   t.classList.add('show');
   setTimeout(() => t.classList.remove('show'), 3500);
 }
 
 function escapeHtml(str) {
-  if (!str) return '';
+  if (str === null || str === undefined) return '';
   return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

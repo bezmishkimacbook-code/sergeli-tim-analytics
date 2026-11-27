@@ -59,6 +59,8 @@ public class ReportExportService {
     private final CertificateService certificateService;
     private final BsbChsbService bsbChsbService;
     private final EventService eventService;
+    private final RoleService roleService;
+    private final ZakovatService zakovatService;
     private final ObjectMapper objectMapper;
 
     public static class ClassParticipationStat {
@@ -87,12 +89,16 @@ public class ReportExportService {
                                StudentService studentService,
                                CertificateService certificateService,
                                BsbChsbService bsbChsbService,
-                               EventService eventService) {
+                               EventService eventService,
+                               RoleService roleService,
+                               ZakovatService zakovatService) {
         this.classService = classService;
         this.studentService = studentService;
         this.certificateService = certificateService;
         this.bsbChsbService = bsbChsbService;
         this.eventService = eventService;
+        this.roleService = roleService;
+        this.zakovatService = zakovatService;
         this.objectMapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
     }
 
@@ -125,31 +131,33 @@ public class ReportExportService {
     }
 
     public String[] getResponsibleMinisterForEvent(SchoolEvent ev) {
-        if (ev == null) {
-            return new String[]{"Bosh vazir", "Ruziyeva Samira Sanjarovna", "+998 20 025 09 66"};
-        }
-        String cat = (ev.getCategory() != null ? ev.getCategory() : "").toLowerCase();
-        String title = (ev.getTitle() != null ? ev.getTitle() : "").toLowerCase();
+        List<SystemUser> ministers = roleService != null ? roleService.getCabinetMembers() : Collections.emptyList();
+        if (ev != null) {
+            String cat = (ev.getCategory() != null ? ev.getCategory() : "").toLowerCase();
+            String title = (ev.getTitle() != null ? ev.getTitle() : "").toLowerCase();
 
-        if (cat.contains("sport") || title.contains("sport") || title.contains("futbol") || title.contains("shaxmat") || title.contains("turnir")) {
-            return new String[]{"Sport vaziri", "Xayitov Ali Sanjar o'g'li", "+998 88 823 27 77"};
-        } else if (cat.contains("it") || cat.contains("raqamli") || title.contains("dasturlash") || title.contains("kiber") || title.contains("hackathon") || title.contains("kod")) {
-            return new String[]{"Raqamli texnologiyalar va IT vaziri", "To'xtayev Jahongir O'ktam o'g'li", "+998 90 322 67 64"};
-        } else if (cat.contains("ekologiya") || cat.contains("yashil") || title.contains("daraxt") || title.contains("eko") || title.contains("tabiat")) {
-            return new String[]{"Ekologiya vaziri", "Nurmaxammatova Dilnura Rabbim qizi", "+998 99 633 83 38"};
-        } else if (cat.contains("fan") || cat.contains("olimpiada") || cat.contains("innovatsiya") || title.contains("stem") || title.contains("robot") || title.contains("ixtiro")) {
-            return new String[]{"Fan va innovatsiyalar vaziri", "Sultonov Muhammad Hayotbek Shavkatovich", "+998 90 939 44 54"};
-        } else if (cat.contains("qizlar") || cat.contains("madaniyat") || title.contains("lobar") || title.contains("pazanda") || title.contains("tikuvchilik")) {
-            return new String[]{"Qizlar masalalari vaziri", "Turgunova Mohinur Mirabdullayevna", "+998 97 720 32 78"};
-        } else if (cat.contains("intizom") || cat.contains("forma") || title.contains("tashqi") || title.contains("ichki") || title.contains("nazorat")) {
-            return new String[]{"Ichki va tashqi ishlar vaziri", "Yo'ldoshev Boburmirzo Nurbek o'g'li", "+998 94 600 22 79"};
-        } else if (cat.contains("strategiya") || title.contains("swot") || title.contains("prognoz") || title.contains("kengash")) {
-            return new String[]{"Strategik rivojlanish va maslahatlar bo'yicha maslahatchi", "Maxramov Nursulton Dilshod o'g'li", "+998 94 899 00 63"};
-        } else if (cat.contains("ta'lim") || cat.contains("talim") || title.contains("dars") || title.contains("imtihon") || title.contains("zakovat") || title.contains("debat")) {
-            return new String[]{"Ta’lim va ilm-fan vaziri", "Shuxratova Sevinch Kamoliddin qizi", "+998 90 016 67 71"};
-        } else {
-            return new String[]{"Bosh vazir", "Ruziyeva Samira Sanjarovna", "+998 20 025 09 66"};
+            for (SystemUser m : ministers) {
+                String role = (m.getRoleName() != null ? m.getRoleName() : "").toLowerCase();
+                String roleDisp = (m.getRoleDisplayName() != null ? m.getRoleDisplayName() : "").toLowerCase();
+                if ((cat.contains("sport") || title.contains("sport") || title.contains("futbol")) && (role.contains("sport") || roleDisp.contains("sport"))) {
+                    return new String[]{m.getRoleDisplayName() != null ? m.getRoleDisplayName() : "Sport vaziri", m.getFullName(), m.getPhone() != null ? m.getPhone() : "-"};
+                }
+                if ((cat.contains("it") || title.contains("it") || title.contains("dastur")) && (role.contains("it") || roleDisp.contains("it") || role.contains("analitik"))) {
+                    return new String[]{m.getRoleDisplayName() != null ? m.getRoleDisplayName() : "Raqamli texnologiyalar va IT vaziri", m.getFullName(), m.getPhone() != null ? m.getPhone() : "-"};
+                }
+                if ((cat.contains("zakovat") || cat.contains("debat") || cat.contains("ilm") || cat.contains("fan")) && (role.contains("talim") || role.contains("fan") || roleDisp.contains("ta’lim") || roleDisp.contains("fan"))) {
+                    return new String[]{m.getRoleDisplayName() != null ? m.getRoleDisplayName() : "Ta’lim va ilm-fan vaziri", m.getFullName(), m.getPhone() != null ? m.getPhone() : "-"};
+                }
+                if ((cat.contains("eko")) && (role.contains("ekologiya") || roleDisp.contains("ekologiya"))) {
+                    return new String[]{m.getRoleDisplayName() != null ? m.getRoleDisplayName() : "Ekologiya vaziri", m.getFullName(), m.getPhone() != null ? m.getPhone() : "-"};
+                }
+            }
         }
+        if (!ministers.isEmpty()) {
+            SystemUser leader = ministers.get(0);
+            return new String[]{leader.getRoleDisplayName() != null ? leader.getRoleDisplayName() : "Mas'ul tashkilotchi", leader.getFullName(), leader.getPhone() != null ? leader.getPhone() : "-"};
+        }
+        return new String[]{"Maktab ma'muriyati", "Mas'ul tashkilotchi", "+998 90 322 67 64"};
     }
 
     public List<ClassParticipationStat> calculateClassStats(List<EventParticipant> parts) {
@@ -177,7 +185,7 @@ public class ReportExportService {
 
         if ("class".equalsIgnoreCase(scope) && target != null && !target.isBlank()) {
             return all.stream()
-                    .filter(s -> s.getClassCode().equalsIgnoreCase(target) || (s.getLegacyCode() != null && s.getLegacyCode().equalsIgnoreCase(target)))
+                    .filter(s -> (s.getClassCode() != null && s.getClassCode().equalsIgnoreCase(target)) || (s.getLegacyCode() != null && s.getLegacyCode().equalsIgnoreCase(target)))
                     .collect(Collectors.toList());
         } else if ("parallel".equalsIgnoreCase(scope) && target != null && !target.isBlank()) {
             try {
@@ -432,7 +440,7 @@ public class ReportExportService {
                 tRow.getCell(0).setCellStyle(titleStyle);
 
                 Row dRow = chsbSheet.createRow(r++);
-                dRow.createCell(0).setCellValue("Mas'ul: Ta'lim va ilm-fan vaziri — Eshonqulov Javohir | Sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")));
+                dRow.createCell(0).setCellValue("Mas'ul: Ta'lim monitoringi va Bosh analitik | Sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")));
                 r++;
 
                 String[] headers = {"№", "O'quvchi (F.I.SH.)", "Sinf", "Fan", "Chorak", "CHSB (maks 40)", "Yakuniy ball (maks 100)", "Daraja"};
@@ -460,8 +468,10 @@ public class ReportExportService {
 
                 r++;
                 Row signRow = chsbSheet.createRow(r++);
-                signRow.createCell(1).setCellValue("Tasdiqlayman: Ta'lim va ilm-fan vaziri: Eshonqulov Javohir (imzo: ___________)");
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab ma'muriyati va Ta'lim monitoringi (imzo: ___________)");
                 for (int i = 0; i < headers.length; i++) chsbSheet.autoSizeColumn(i);
+                wb.write(out);
+                return out.toByteArray();
             } else if (code.startsWith("VAZ")) {
                 Sheet vazSheet = wb.createSheet("Vazirlar faoliyati");
                 int r = 0;
@@ -470,7 +480,7 @@ public class ReportExportService {
                 tRow.getCell(0).setCellStyle(titleStyle);
                 r++;
 
-                String[] headers = {"№", "Vazirlik portfeli", "Vazir (F.I.SH.)", "Telefon", "Sinf", "KPI ko'rsatkichi", "Holati"};
+                String[] headers = {"№", "Vazirlik portfeli", "Vazir / Mas'ul (F.I.SH.)", "Telefon", "Sinf", "KPI ko'rsatkichi", "Holati"};
                 Row h = vazSheet.createRow(r++);
                 for (int i = 0; i < headers.length; i++) {
                     Cell c = h.createCell(i);
@@ -478,27 +488,26 @@ public class ReportExportService {
                     c.setCellStyle(headerStyle);
                 }
 
-                String[][] ministers = {
-                    {"1", "Bosh vazir", "Ruziyeva Samira Sanjarovna", "+998 20 025 09 66", "10-01-A", "98.5%", "A'lo"},
-                    {"2", "Ta'lim va ilm-fan vaziri", "Eshonqulov Javohir Elyor o'g'li", "+998 90 011 47 43", "9-02-A", "96.2%", "A'lo"},
-                    {"3", "Raqamli texnologiyalar va IT vaziri", "To'xtayev Jahongir O'ktam o'g'li", "+998 90 322 67 64", "10-01-A", "99.8%", "Namunali"},
-                    {"4", "Sport vaziri", "Xayitov Ali Sanjar o'g'li", "+998 88 823 27 77", "9-02-A", "95.0%", "A'lo"},
-                    {"5", "Ekologiya vaziri", "Nurmaxammatova Dilnura Rabbim qizi", "+998 99 633 83 38", "10-01-A", "94.0%", "A'lo"},
-                    {"6", "Madaniyat va san'at vaziri", "Boyqo'ziyeva Muxlisa", "+998 90 123 45 67", "11-01-A", "93.5%", "A'lo"}
-                };
-
-                for (String[] m : ministers) {
+                List<SystemUser> cabinet = roleService != null ? roleService.getCabinetMembers() : Collections.emptyList();
+                int num = 1;
+                for (SystemUser m : cabinet) {
                     Row row = vazSheet.createRow(r++);
-                    for (int j = 0; j < m.length; j++) {
-                        row.createCell(j).setCellValue(m[j]);
-                        row.getCell(j).setCellStyle(dataStyle);
-                    }
+                    row.createCell(0).setCellValue(num++);
+                    row.createCell(1).setCellValue(m.getRoleDisplayName() != null ? m.getRoleDisplayName() : m.getRoleName());
+                    row.createCell(2).setCellValue(m.getFullName());
+                    row.createCell(3).setCellValue(m.getPhone() != null ? m.getPhone() : "-");
+                    row.createCell(4).setCellValue(m.getClassCode() != null ? m.getClassCode() : "-");
+                    row.createCell(5).setCellValue("A'lo");
+                    row.createCell(6).setCellValue(m.isActive() ? "Faol" : "Nofaol");
+                    for (int j = 0; j < 7; j++) row.getCell(j).setCellStyle(dataStyle);
                 }
 
                 r++;
                 Row signRow = vazSheet.createRow(r++);
-                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab Prezidenti / Bosh vazir: Ruziyeva Samira (imzo: ___________)");
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab ma'muriyati va Bosh analitik: J. To'xtayev (imzo: ___________)");
                 for (int i = 0; i < headers.length; i++) vazSheet.autoSizeColumn(i);
+                wb.write(out);
+                return out.toByteArray();
             } else if (code.startsWith("SPORT")) {
                 Sheet spSheet = wb.createSheet("Sport chempionatlari");
                 int r = 0;
@@ -507,7 +516,7 @@ public class ReportExportService {
                 tRow.getCell(0).setCellStyle(titleStyle);
                 r++;
 
-                String[] headers = {"№", "Musobaqa nomi", "Sana", "Joylashuv", "G'olib sinf / O'quvchi", "Qatnashuvchilar soni"};
+                String[] headers = {"№", "Musobaqa nomi", "Sana", "Joylashuv", "G'olib sinf", "Holati"};
                 Row h = spSheet.createRow(r++);
                 for (int i = 0; i < headers.length; i++) {
                     Cell c = h.createCell(i);
@@ -522,15 +531,18 @@ public class ReportExportService {
                     row.createCell(1).setCellValue(ev.getTitle());
                     row.createCell(2).setCellValue(ev.getEventDate() != null ? ev.getEventDate() : "-");
                     row.createCell(3).setCellValue(ev.getLocation() != null ? ev.getLocation() : "Maktab sport zali");
-                    row.createCell(4).setCellValue("1-o'rin (9-02-A)");
-                    row.createCell(5).setCellValue(ev.getParticipantCount());
+                    String winner = (ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank()) ? ev.getWinnerFirst() : "-";
+                    row.createCell(4).setCellValue(winner);
+                    row.createCell(5).setCellValue(ev.getStatus() != null ? ev.getStatus() : "O'tkazilgan");
                     for (int j = 0; j < 6; j++) row.getCell(j).setCellStyle(dataStyle);
                 }
 
                 r++;
                 Row signRow = spSheet.createRow(r++);
-                signRow.createCell(1).setCellValue("Tasdiqlayman: Sport vaziri: Xayitov Ali (imzo: ___________)");
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab ma'muriyati va Sport koordinatori (imzo: ___________)");
                 for (int i = 0; i < headers.length; i++) spSheet.autoSizeColumn(i);
+                wb.write(out);
+                return out.toByteArray();
             } else if (code.startsWith("ZAK")) {
                 Sheet zakSheet = wb.createSheet("Zakovat Ligasi");
                 int r = 0;
@@ -539,7 +551,7 @@ public class ReportExportService {
                 tRow.getCell(0).setCellStyle(titleStyle);
                 r++;
 
-                String[] headers = {"O'rin", "Jamoa / Sinf", "Paralel", "To'plangan ochkolar", "G'alabalar", "Holati"};
+                String[] headers = {"O'rin", "Jamoa nomi", "Sinf", "Jamoa sardori", "To'plangan ochkolar", "O'yinlar soni"};
                 Row h = zakSheet.createRow(r++);
                 for (int i = 0; i < headers.length; i++) {
                     Cell c = h.createCell(i);
@@ -547,26 +559,25 @@ public class ReportExportService {
                     c.setCellStyle(headerStyle);
                 }
 
-                String[][] standings = {
-                    {"1", "Intellekt (9-02-A)", "9-sinflar", "28", "6", "Lider"},
-                    {"2", "Ziyo (10-01-A)", "10-sinflar", "26", "5", "Faol"},
-                    {"3", "Bilimdon (11-01-A)", "11-sinflar", "24", "5", "Faol"},
-                    {"4", "Parvoz (8-01-A)", "8-sinflar", "20", "4", "O'rtacha"},
-                    {"5", "Yoshlik (7-01-A)", "7-sinflar", "18", "3", "O'rtacha"}
-                };
-
-                for (String[] s : standings) {
+                List<ZakovatTeam> teams = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
+                int rNum = 1;
+                for (ZakovatTeam t : teams) {
                     Row row = zakSheet.createRow(r++);
-                    for (int j = 0; j < s.length; j++) {
-                        row.createCell(j).setCellValue(s[j]);
-                        row.getCell(j).setCellStyle(dataStyle);
-                    }
+                    row.createCell(0).setCellValue(t.getRankPosition() > 0 ? t.getRankPosition() : rNum++);
+                    row.createCell(1).setCellValue(t.getTeamName());
+                    row.createCell(2).setCellValue(t.getClassCode() != null ? t.getClassCode() : "-");
+                    row.createCell(3).setCellValue(t.getCaptainName() != null ? t.getCaptainName() : "-");
+                    row.createCell(4).setCellValue(t.getScore());
+                    row.createCell(5).setCellValue(t.getRoundsPlayed());
+                    for (int j = 0; j < 6; j++) row.getCell(j).setCellStyle(dataStyle);
                 }
 
                 r++;
                 Row signRow = zakSheet.createRow(r++);
-                signRow.createCell(1).setCellValue("Tasdiqlayman: IT va intellektual loyihalar vaziri: To'xtayev Jahongir (imzo: ___________)");
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab Zakovat koordinatori (imzo: ___________)");
                 for (int i = 0; i < headers.length; i++) zakSheet.autoSizeColumn(i);
+                wb.write(out);
+                return out.toByteArray();
             }
 
             // Sheet: O'quvchilar va Natijalar
@@ -841,9 +852,9 @@ public class ReportExportService {
             rSign.addBreak();
             rSign.setText("Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /");
             rSign.addBreak();
-            rSign.setText("Maktab prezidenti:                         ___________________ / A. Jabborov /");
+            rSign.setText("Maktab ma'muriyati:                         ___________________ /                 /");
             rSign.addBreak();
-            rSign.setText("Bosh vazir:                                ___________________ / S. Ruziyeva /");
+            rSign.setText("Maktab parlamenti mas'uli:                  ___________________ /                 /");
 
             doc.write(out);
             return out.toByteArray();
@@ -1062,9 +1073,9 @@ public class ReportExportService {
             rSign.addBreak();
             rSign.setText("Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /");
             rSign.addBreak();
-            rSign.setText("Maktab prezidenti:                         ___________________ / A. Jabborov /");
+            rSign.setText("Maktab ma'muriyati:                         ___________________ /                 /");
             rSign.addBreak();
-            rSign.setText("Mas'ul vazir (" + minister[0] + "):          ___________________ / " + minister[1] + " /");
+            rSign.setText("Mas'ul tashkilotchi (" + minister[0] + "):          ___________________ / " + minister[1] + " /");
 
         } else {
             // All Events list
@@ -1112,9 +1123,9 @@ public class ReportExportService {
             rSign.addBreak();
             rSign.setText("Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /");
             rSign.addBreak();
-            rSign.setText("Maktab prezidenti:                         ___________________ / A. Jabborov /");
+            rSign.setText("Maktab ma'muriyati:                         ___________________ /                 /");
             rSign.addBreak();
-            rSign.setText("Bosh vazir:                                ___________________ / S. Ruziyeva /");
+            rSign.setText("Maktab parlamenti mas'uli:                  ___________________ /                 /");
         }
 
         doc.write(out);
@@ -1213,8 +1224,8 @@ public class ReportExportService {
             Paragraph pSign = new Paragraph(
                     "Maktab direktori:                          ___________________ /                 /\n" +
                     "Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /\n" +
-                    "Maktab prezidenti:                         ___________________ / A. Jabborov /\n" +
-                    "Bosh vazir:                                ___________________ / S. Ruziyeva /", boldFont);
+                    "Maktab ma'muriyati:                         ___________________ /                 /\n" +
+                    "Maktab parlamenti mas'uli:                  ___________________ /                 /", boldFont);
             pSign.setSpacingBefore(25);
             document.add(pSign);
 
@@ -1270,22 +1281,27 @@ public class ReportExportService {
 
             if (ev != null) {
                 List<EventParticipant> parts = eventService.getParticipants(ev.getId());
-                long attended = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
-                long absent = parts.size() - attended;
-                double attendanceRate = parts.isEmpty() ? 0.0 : (attended * 100.0 / parts.size());
-                List<ClassParticipationStat> classStats = calculateClassStats(parts);
-                List<String> distinctClasses = classStats.stream().map(ClassParticipationStat::getClassCode).toList();
+                long attendedMinisters = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
                 String[] minister = getResponsibleMinisterForEvent(ev);
+
+                List<String> partClasses = new ArrayList<>();
+                if (ev.getParticipatingClasses() != null && !ev.getParticipatingClasses().isBlank()) {
+                    for (String c : ev.getParticipatingClasses().split(",")) {
+                        if (!c.trim().isBlank()) partClasses.add(c.trim());
+                    }
+                }
 
                 // Top KPI Summary Cards (4 Cards)
                 PdfPTable infoTable = new PdfPTable(4);
                 infoTable.setWidthPercentage(100);
                 infoTable.setSpacingAfter(12);
 
-                PdfPCell c1 = new PdfPCell(new Phrase("Jami o'quvchilar: " + parts.size() + " nafar", boldFont));
-                PdfPCell c2 = new PdfPCell(new Phrase(String.format("Davomat: %d nafar (%.1f%%)", attended, attendanceRate), boldFont));
-                PdfPCell c3 = new PdfPCell(new Phrase("Qatnashmadi: " + absent + " nafar", boldFont));
-                PdfPCell c4 = new PdfPCell(new Phrase("Ishtirok etgan sinflar: " + distinctClasses.size() + " ta sinf", boldFont));
+                String winnerText = (ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank()) ? ev.getWinnerFirst() : "Mavjud emas";
+
+                PdfPCell c1 = new PdfPCell(new Phrase("Ishtirokchi sinflar: " + partClasses.size() + " ta", boldFont));
+                PdfPCell c2 = new PdfPCell(new Phrase("G'olib sinf: " + winnerText, boldFont));
+                PdfPCell c3 = new PdfPCell(new Phrase("Parlament davomati: " + attendedMinisters + " nafar", boldFont));
+                PdfPCell c4 = new PdfPCell(new Phrase("Holati: " + (ev.getStatus() != null ? ev.getStatus() : "O'tkazilgan"), boldFont));
 
                 c1.setPadding(8); c2.setPadding(8); c3.setPadding(8); c4.setPadding(8);
                 c1.setBackgroundColor(new Color(245, 245, 247));
@@ -1298,23 +1314,23 @@ public class ReportExportService {
                 Paragraph pDetails = new Paragraph(
                         "O'tkazilgan sana: " + (ev.getEventDate() != null ? ev.getEventDate() : "-") +
                         " | Joylashuv: " + (ev.getLocation() != null ? ev.getLocation() : "Maktab") +
-                        " | Yo'nalish: " + (ev.getCategory() != null ? ev.getCategory() : "Umumiy") + "\\n" +
-                        "Qamrab olingan sinflar ro'yxati: " + (distinctClasses.isEmpty() ? "Aniqlanmagan" : String.join(", ", distinctClasses)) + "\\n" +
+                        " | Yo'nalish: " + (ev.getCategory() != null ? ev.getCategory() : "Umumiy") + "\n" +
+                        "Qamrab olingan sinflar ro'yxati: " + (partClasses.isEmpty() ? "Aniqlanmagan" : String.join(", ", partClasses)) + "\n" +
                         "Mas'ul tashkilotchi: " + minister[0] + " — " + minister[1] + " (tel: " + minister[2] + ")", normalFont);
                 pDetails.setSpacingAfter(10);
                 document.add(pDetails);
 
                 // Table 1: Classes breakdown
-                Paragraph pTbl1Head = new Paragraph("1. Ishtirok etgan sinflar kesimida davomat taqsimoti", boldFont);
+                Paragraph pTbl1Head = new Paragraph("1. Ishtirok etgan sinflar reyestri va o'rinlari", boldFont);
                 pTbl1Head.setSpacingAfter(6);
                 document.add(pTbl1Head);
 
-                if (!classStats.isEmpty()) {
-                    PdfPTable classTable = new PdfPTable(new float[]{1f, 3f, 2.5f, 2.5f, 2.5f, 2.5f});
+                if (!partClasses.isEmpty()) {
+                    PdfPTable classTable = new PdfPTable(new float[]{1f, 3f, 3f, 3f});
                     classTable.setWidthPercentage(100);
                     classTable.setSpacingAfter(14);
 
-                    String[] cHeaders = {"№", "Sinf", "Ro'yxatdagilar", "Qatnashdi", "Kelmadi", "Davomat (%)"};
+                    String[] cHeaders = {"№", "Sinf kodi", "Ishtirok holati", "Natijasi / O'rni"};
                     for (String h : cHeaders) {
                         PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
                         cell.setBackgroundColor(new Color(0, 113, 227));
@@ -1324,32 +1340,22 @@ public class ReportExportService {
                     }
 
                     int cIdx = 1;
-                    for (ClassParticipationStat cs : classStats) {
+                    for (String clsCode : partClasses) {
                         classTable.addCell(new Phrase(String.valueOf(cIdx++), normalFont));
-                        classTable.addCell(new Phrase(cs.getClassCode(), boldFont));
-                        classTable.addCell(new Phrase(String.valueOf(cs.getRegistered()) + " nafar", normalFont));
-                        classTable.addCell(new Phrase(String.valueOf(cs.getAttended()) + " nafar", normalFont));
-                        classTable.addCell(new Phrase(String.valueOf(cs.getAbsent()) + " nafar", normalFont));
-                        classTable.addCell(new Phrase(String.format("%.1f%%", cs.getRate()), boldFont));
-                    }
+                        classTable.addCell(new Phrase(clsCode, boldFont));
+                        classTable.addCell(new Phrase("Qatnashdi", normalFont));
 
-                    // Total row
-                    PdfPCell t0 = new PdfPCell(new Phrase("JAMI", boldFont));
-                    PdfPCell t1 = new PdfPCell(new Phrase(distinctClasses.size() + " ta sinf", boldFont));
-                    PdfPCell t2 = new PdfPCell(new Phrase(parts.size() + " nafar", boldFont));
-                    PdfPCell t3 = new PdfPCell(new Phrase(attended + " nafar", boldFont));
-                    PdfPCell t4 = new PdfPCell(new Phrase(absent + " nafar", boldFont));
-                    PdfPCell t5 = new PdfPCell(new Phrase(String.format("%.1f%%", attendanceRate), boldFont));
-                    for (PdfPCell tc : List.of(t0, t1, t2, t3, t4, t5)) {
-                        tc.setBackgroundColor(new Color(240, 240, 244));
-                        tc.setPadding(5);
-                        classTable.addCell(tc);
+                        String rank = "Ishtirokchi";
+                        if (clsCode.equalsIgnoreCase(ev.getWinnerFirst())) rank = "🥇 1-o'rin (G'olib)";
+                        else if (clsCode.equalsIgnoreCase(ev.getWinnerSecond())) rank = "🥈 2-o'rin";
+                        else if (clsCode.equalsIgnoreCase(ev.getWinnerThird())) rank = "🥉 3-o'rin";
+                        classTable.addCell(new Phrase(rank, boldFont));
                     }
                     document.add(classTable);
                 }
 
-                // Table 2: Participants list
-                Paragraph pTbl2Head = new Paragraph("2. Ishtirokchilarning to'liq reyestri", boldFont);
+                // Table 2: Participants list (Maktab parlamenti)
+                Paragraph pTbl2Head = new Paragraph("2. Maktab Parlamenti va Tashkilotchilar davomati", boldFont);
                 pTbl2Head.setSpacingAfter(6);
                 document.add(pTbl2Head);
 
@@ -1357,7 +1363,7 @@ public class ReportExportService {
                     PdfPTable table = new PdfPTable(new float[]{1f, 4f, 2f, 3f, 2f});
                     table.setWidthPercentage(100);
 
-                    String[] headers = {"№", "O'quvchi (F.I.SH.)", "Sinf", "Roli / Natijasi", "Davomati"};
+                    String[] headers = {"№", "Vazir / Mas'ul (F.I.SH.)", "Sinf", "Tadbirdagi roli", "Davomat holati"};
                     for (String h : headers) {
                         PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
                         cell.setBackgroundColor(new Color(0, 113, 227));
@@ -1371,7 +1377,7 @@ public class ReportExportService {
                         table.addCell(new Phrase(String.valueOf(idx++), normalFont));
                         table.addCell(new Phrase(ep.getStudentName() != null ? ep.getStudentName() : "-", normalFont));
                         table.addCell(new Phrase(ep.getClassCode() != null ? ep.getClassCode() : "-", normalFont));
-                        table.addCell(new Phrase(ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Ishtirokchi", normalFont));
+                        table.addCell(new Phrase(ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Mas'ul", normalFont));
                         table.addCell(new Phrase("QATNASHDI".equalsIgnoreCase(ep.getAttendance()) ? "Qatnashdi" : "Qatnashmadi", normalFont));
                     }
                     document.add(table);
@@ -1381,8 +1387,8 @@ public class ReportExportService {
                 Paragraph pSign = new Paragraph(
                         "Maktab direktori:                          ___________________ /                 /\n" +
                         "Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /\n" +
-                        "Maktab prezidenti:                         ___________________ / A. Jabborov /\n" +
-                        "Mas'ul vazir (" + minister[0] + "):          ___________________ / " + minister[1] + " /", boldFont);
+                        "Maktab ma'muriyati:                         ___________________ /                 /\n" +
+                        "Mas'ul tashkilotchi (" + minister[0] + "):          ___________________ / " + minister[1] + " /", boldFont);
                 pSign.setSpacingBefore(25);
                 document.add(pSign);
 
@@ -1391,7 +1397,7 @@ public class ReportExportService {
                 PdfPTable table = new PdfPTable(new float[]{1f, 4f, 2f, 2f, 2f, 2f});
                 table.setWidthPercentage(100);
 
-                String[] headers = {"№", "Tadbir nomi", "Yo'nalish", "Sana", "Joylashuv", "Qatnashuvchilar"};
+                String[] headers = {"№", "Tadbir nomi", "Yo'nalish", "Sana", "Joylashuv", "Holati"};
                 for (String h : headers) {
                     PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
                     cell.setBackgroundColor(new Color(0, 113, 227));
@@ -1407,7 +1413,7 @@ public class ReportExportService {
                     table.addCell(new Phrase(e.getCategory() != null ? e.getCategory() : "-", normalFont));
                     table.addCell(new Phrase(e.getEventDate() != null ? e.getEventDate() : "-", normalFont));
                     table.addCell(new Phrase(e.getLocation() != null ? e.getLocation() : "-", normalFont));
-                    table.addCell(new Phrase(String.valueOf(e.getParticipantCount()) + " nafar", normalFont));
+                    table.addCell(new Phrase(e.getStatus() != null ? e.getStatus() : "O'tkazilgan", normalFont));
                 }
                 document.add(table);
 
@@ -1415,8 +1421,8 @@ public class ReportExportService {
                 Paragraph pSign = new Paragraph(
                         "Maktab direktori:                          ___________________ /                 /\n" +
                         "Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /\n" +
-                        "Maktab prezidenti:                         ___________________ / A. Jabborov /\n" +
-                        "Bosh vazir:                                ___________________ / S. Ruziyeva /", boldFont);
+                        "Maktab ma'muriyati:                         ___________________ /                 /\n" +
+                        "Maktab parlamenti mas'uli:                  ___________________ /                 /", boldFont);
                 pSign.setSpacingBefore(25);
                 document.add(pSign);
             }
