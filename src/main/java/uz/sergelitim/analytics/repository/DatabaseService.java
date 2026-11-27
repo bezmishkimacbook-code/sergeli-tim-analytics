@@ -204,7 +204,7 @@ public class DatabaseService {
             {"8-02-A", "8-B", "8", "ANIQ", "@Spring_800"},
             {"8-03-E", "8-V", "8", "TABIY", "+998 77 555 36 57"},
             // 9-sinflar
-            {"9-01-A", "9-A", "9", "ANIQ", "@samira_sanjarovna"},
+            {"9-01-A", "9-A", "9", "ANIQ", "+998 90 123 45 67"},
             {"9-02-A", "9-B", "9", "ANIQ", "@moxi121"},
             {"9-03-A", "9-V", "9", "ANIQ", "+998 77 100 91 84"},
             {"9-04-A", "9-G", "9", "ANIQ", "@Ramziddin18"},
@@ -275,8 +275,10 @@ public class DatabaseService {
         try (Statement s = conn.createStatement()) {
             s.execute("UPDATE system_users SET password = 'MrLife2026!' WHERE id = 1 OR username = 'Mr_Life' OR username = 'jonizz_dev'");
             s.execute("UPDATE system_users SET username = 'Mr_Life' WHERE id = 1 OR username = 'jonizz_dev'");
-            s.execute("DELETE FROM students WHERE full_name LIKE '%O''quvchi%' OR full_name LIKE '%F.I.SH%' OR full_name LIKE '%Aliyev Vali%' OR full_name LIKE '%Samira Sanjarova%'");
+            s.execute("UPDATE classes SET starasta_contact = '+998 90 123 45 67' WHERE starasta_contact LIKE '%samira%'");
+            s.execute("DELETE FROM students WHERE full_name LIKE '%O''quvchi%' OR full_name LIKE '%F.I.SH%' OR full_name LIKE '%Aliyev Vali%' OR full_name LIKE '%Samira Sanjarova%' OR full_name IN ('A', 'B', 'V')");
             s.execute("DELETE FROM certificates WHERE title LIKE '%IELTS%' AND (submitted_by LIKE '%jonizz%' OR submitted_by LIKE '%dev%' OR submitted_by LIKE '%Mr_Life%')");
+            s.execute("DELETE FROM certificates WHERE title LIKE '%Milliy B2%' OR title LIKE '%SAT 1400%' OR student_id NOT IN (SELECT id FROM students)");
             s.execute("DELETE FROM system_users WHERE username IN ('samira_s', 'adhamjon_prezident', 'sevinch_talim', 'ali_sport', 'dilnura_eko', 'boburmirzo_vazir', 'mohinur_qizlar', 'nursulton_strateg', 'muhammad_fan')");
         } catch (Exception ignored) {}
 
