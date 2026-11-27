@@ -1,0 +1,127 @@
+package uz.sergelitim.analytics.controller;
+
+import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+import uz.sergelitim.analytics.model.SystemUser;
+import uz.sergelitim.analytics.service.AuthService;
+import uz.sergelitim.analytics.service.RoleService;
+
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api/admin")
+public class AdminController {
+
+    private final RoleService roleService;
+    private final AuthService authService;
+
+    public AdminController(RoleService roleService, AuthService authService) {
+        this.roleService = roleService;
+        this.authService = authService;
+    }
+
+    private void checkAdmin(HttpServletRequest request) {
+        String token = extractToken(request);
+        if (!authService.isAdmin(token)) {
+            throw new SecurityException("Kirish taqiqlangan! Ushbu amal faqat Bosh analitik (Jahongir To'xtayev) uchun ruxsat etilgan.");
+        }
+    }
+
+    @GetMapping("/users")
+    public ResponseEntity<?> listUsers(HttpServletRequest request) {
+        try {
+            checkAdmin(request);
+            List<SystemUser> users = roleService.getAllUsers();
+            // Mask passwords for security
+            for (SystemUser u : users) {
+                u.setPassword(u.getPassword() != null && !u.getPassword().isBlank() ? "••••••••" : "");
+            }
+            return ResponseEntity.ok(users);
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/users")
+    public ResponseEntity<?> createOrUpdateUser(@RequestBody SystemUser u, HttpServletRequest request) {
+        try {
+            checkAdmin(request);
+            if (u.getUsername() == null || u.getUsername().trim().isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Foydalanuvchi nomi (Login) bo'sh bo'lishi mumkin emas!"));
+            }
+            if (u.getFullName() == null || u.getFullName().trim().isBlank()) {
+                return ResponseEntity.badRequest().body(Map.of("error", "F.I.SH. kiritilishi shart!"));
+            }
+            if (u.getRoleId() == null) {
+                u.setRoleId(6L); // Default role
+            }
+            SystemUser saved = roleService.saveUser(u);
+            saved.setPassword("••••••••");
+            return ResponseEntity.ok(Map.of("success", true, "user", saved));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @DeleteMapping("/users/{id}")
+    public ResponseEntity<?> deleteUser(@PathVariable Long id, HttpServletRequest request) {
+        try {
+            checkAdmin(request);
+            if (id == 1L) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Bosh analitik (Asosiy administrator) akkountini o'chirib bo'lmaydi!"));
+            }
+            boolean ok = roleService.deleteUser(id);
+            return ResponseEntity.ok(Map.of("success", ok));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    public record AdminResetPasswordRequest(String newPassword) {}
+
+    @PostMapping("/users/{id}/password")
+    public ResponseEntity<?> resetUserPassword(@PathVariable Long id, @RequestBody AdminResetPasswordRequest req, HttpServletRequest request) {
+        try {
+            checkAdmin(request);
+            if (req.newPassword() == null || req.newPassword().trim().length() < 6) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Parol kamida 6 ta belgidan iborat bo'lishi kerak!"));
+            }
+            boolean ok = roleService.updatePassword(id, req.newPassword().trim());
+            return ResponseEntity.ok(Map.of("success", ok, "message", "Akkount paroli yangilandi!"));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/users/{id}/toggle")
+    public ResponseEntity<?> toggleUser(@PathVariable Long id, HttpServletRequest request) {
+        try {
+            checkAdmin(request);
+            if (id == 1L) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Bosh analitik akkountini bloklab bo'lmaydi!"));
+            }
+            boolean ok = roleService.toggleUserActive(id);
+            return ResponseEntity.ok(Map.of("success", ok));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    private String extractToken(HttpServletRequest request) {
+        String authHeader = request.getHeader("Authorization");
+        if (authHeader != null && authHeader.startsWith("Bearer ")) {
+            return authHeader.substring(7).trim();
+        }
+        if (request.getCookies() != null) {
+            for (jakarta.servlet.http.Cookie c : request.getCookies()) {
+                if ("SERGELI_AUTH_TOKEN".equals(c.getName())) {
+                    return c.getValue();
+                }
+            }
+        }
+        return null;
+    }
+}

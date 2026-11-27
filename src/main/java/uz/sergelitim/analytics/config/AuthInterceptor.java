@@ -20,9 +20,21 @@ public class AuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         String uri = request.getRequestURI();
 
-        // Allow authentication endpoints, static error, and public health checks
+        // Allow authentication endpoints, error, and logo
         if (uri.startsWith("/api/auth/") || uri.equals("/error") || uri.startsWith("/logo.webp")) {
             return true;
+        }
+
+        // For /api/admin/ endpoints, require Admin privilege
+        if (uri.startsWith("/api/admin/")) {
+            String token = extractToken(request);
+            if (token != null && authService.isAdmin(token)) {
+                return true;
+            }
+            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+            response.setContentType("application/json;charset=UTF-8");
+            response.getWriter().write("{\"error\":\"Kirish taqiqlangan! Faqat Bosh analitik (Jahongir To'xtayev) uchun ruxsat berilgan.\",\"forbidden\":true}");
+            return false;
         }
 
         // For all other /api/ endpoints, require valid auth token
@@ -34,7 +46,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
             response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
             response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"error\":\"Kirish taqiqlangan! Faqat Bosh analitik uchun ruxsat berilgan.\",\"unauthorized\":true}");
+            response.getWriter().write("{\"error\":\"Kirish taqiqlangan! Iltimos, tizimga kiring.\",\"unauthorized\":true}");
             return false;
         }
 

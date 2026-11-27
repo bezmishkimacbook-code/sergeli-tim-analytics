@@ -146,9 +146,51 @@ public class RoleService {
         return list;
     }
 
+    public SystemUser getUserByUsername(String username) {
+        if (username == null || username.isBlank()) return null;
+        String sql = """
+            SELECT u.*, r.name as role_name, r.display_name as role_display_name
+            FROM system_users u
+            JOIN roles r ON u.role_id = r.id
+            WHERE LOWER(u.username) = LOWER(?)
+            LIMIT 1
+        """;
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, username.trim());
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return mapUser(rs);
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return null;
+    }
+
+    public SystemUser getUserById(Long id) {
+        if (id == null) return null;
+        String sql = """
+            SELECT u.*, r.name as role_name, r.display_name as role_display_name
+            FROM system_users u
+            JOIN roles r ON u.role_id = r.id
+            WHERE u.id = ?
+            LIMIT 1
+        """;
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return mapUser(rs);
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return null;
+    }
+
     public SystemUser saveUser(SystemUser u) {
         if (u.getId() == null) {
-            String sql = "INSERT INTO system_users (username, full_name, role_id, class_code, phone, telegram_contact, active) VALUES (?, ?, ?, ?, ?, ?, ?)";
+            String sql = "INSERT INTO system_users (username, full_name, role_id, class_code, phone, telegram_contact, active, password) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
                 ps.setString(1, u.getUsername());
@@ -158,6 +200,7 @@ public class RoleService {
                 ps.setString(5, u.getPhone());
                 ps.setString(6, u.getTelegramContact());
                 ps.setInt(7, u.isActive() ? 1 : 0);
+                ps.setString(8, u.getPassword() != null && !u.getPassword().isBlank() ? u.getPassword() : "sergeli2026!");
                 ps.executeUpdate();
                 try (ResultSet rs = ps.getGeneratedKeys()) {
                     if (rs.next()) u.setId(rs.getLong(1));
@@ -166,7 +209,9 @@ public class RoleService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE system_users SET username=?, full_name=?, role_id=?, class_code=?, phone=?, telegram_contact=?, active=? WHERE id=?";
+            String sql = u.getPassword() != null && !u.getPassword().isBlank()
+                    ? "UPDATE system_users SET username=?, full_name=?, role_id=?, class_code=?, phone=?, telegram_contact=?, active=?, password=? WHERE id=?"
+                    : "UPDATE system_users SET username=?, full_name=?, role_id=?, class_code=?, phone=?, telegram_contact=?, active=? WHERE id=?";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setString(1, u.getUsername());
@@ -176,13 +221,43 @@ public class RoleService {
                 ps.setString(5, u.getPhone());
                 ps.setString(6, u.getTelegramContact());
                 ps.setInt(7, u.isActive() ? 1 : 0);
-                ps.setLong(8, u.getId());
+                if (u.getPassword() != null && !u.getPassword().isBlank()) {
+                    ps.setString(8, u.getPassword());
+                    ps.setLong(9, u.getId());
+                } else {
+                    ps.setLong(8, u.getId());
+                }
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();
             }
         }
         return u;
+    }
+
+    public boolean updatePassword(Long userId, String newPassword) {
+        String sql = "UPDATE system_users SET password = ? WHERE id = ?";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setString(1, newPassword);
+            ps.setLong(2, userId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
+    }
+
+    public boolean toggleUserActive(Long userId) {
+        String sql = "UPDATE system_users SET active = CASE WHEN active = 1 THEN 0 ELSE 1 END WHERE id = ?";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, userId);
+            return ps.executeUpdate() > 0;
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return false;
+        }
     }
 
     public boolean deleteUser(Long id) {
@@ -228,6 +303,9 @@ public class RoleService {
         u.setClassCode(rs.getString("class_code"));
         try {
             u.setPhone(rs.getString("phone"));
+        } catch (SQLException ignored) {}
+        try {
+            u.setPassword(rs.getString("password"));
         } catch (SQLException ignored) {}
         u.setTelegramContact(rs.getString("telegram_contact"));
         u.setActive(rs.getInt("active") == 1);

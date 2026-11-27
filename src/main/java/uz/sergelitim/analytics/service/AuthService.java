@@ -2,6 +2,7 @@ package uz.sergelitim.analytics.service;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import uz.sergelitim.analytics.model.SystemUser;
 
 import jakarta.annotation.PostConstruct;
 import java.security.SecureRandom;
@@ -13,7 +14,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class AuthService {
 
     @Value("${app.admin.password:jonizz2026!}")
-    private String adminPassword;
+    private String defaultAdminPassword;
+
+    public record SessionInfo(Long userId, String username, String fullName, Long roleId, String roleName, boolean isAdmin, long expiry) {}
 
     private static class FailedAttempt {
         int count;
@@ -21,33 +24,55 @@ public class AuthService {
         long blockedUntil;
     }
 
-    private final Map<String, Long> activeSessions = new ConcurrentHashMap<>();
+    private final Map<String, SessionInfo> activeSessions = new ConcurrentHashMap<>();
     private final Map<String, FailedAttempt> ipAttempts = new ConcurrentHashMap<>();
     private final SecureRandom secureRandom = new SecureRandom();
+
+    private final RoleService roleService;
 
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final long BLOCK_DURATION_MS = 15 * 60 * 1000L; // 15 mins
     private static final long SESSION_DURATION_MS = 30L * 24 * 60 * 60 * 1000L; // 30 days
 
+    public AuthService(RoleService roleService) {
+        this.roleService = roleService;
+    }
+
     @PostConstruct
     public void init() {
         String envPass = System.getenv("ADMIN_PASSWORD");
         if (envPass != null && !envPass.isBlank()) {
-            this.adminPassword = envPass.trim();
+            this.defaultAdminPassword = envPass.trim();
         }
     }
 
-    public synchronized String login(String username, String password, boolean rememberMe, String clientIp) {
+    public synchronized Map<String, Object> login(String rawUsername, String password, boolean rememberMe, String clientIp) {
         cleanExpiredSessions();
         checkIpBlocked(clientIp);
 
-        String u = username != null ? username.trim().toLowerCase() : "";
-        boolean isUserValid = u.equals("jonizz_dev") || u.equals("admin") || u.equals("jahongir") || u.equals("bosh_analitik");
-        boolean isPassValid = password != null && password.equals(adminPassword);
+        String username = rawUsername != null ? rawUsername.trim() : "";
+        if (username.equalsIgnoreCase("admin") || username.equalsIgnoreCase("jahongir")) {
+            username = "jonizz_dev";
+        }
 
-        if (!isUserValid || !isPassValid) {
+        SystemUser user = roleService.getUserByUsername(username);
+        if (user == null || !user.isActive()) {
             registerFailedAttempt(clientIp);
-            throw new IllegalArgumentException("Foydalanuvchi nomi yoki maxfiy parol noto'g'ri!");
+            throw new IllegalArgumentException("Foydalanuvchi topilmadi yoki hisob bloklangan!");
+        }
+
+        String userDbPass = user.getPassword();
+        boolean passMatch = false;
+
+        if (userDbPass != null && !userDbPass.isBlank()) {
+            passMatch = userDbPass.equals(password);
+        } else if ("jonizz_dev".equalsIgnoreCase(user.getUsername())) {
+            passMatch = defaultAdminPassword.equals(password) || "jonizz2026!".equals(password);
+        }
+
+        if (!passMatch) {
+            registerFailedAttempt(clientIp);
+            throw new IllegalArgumentException("Maxfiy parol noto'g'ri!");
         }
 
         // Reset failed attempts on success
@@ -59,20 +84,51 @@ public class AuthService {
         String token = "STIM_" + Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
 
         long duration = rememberMe ? SESSION_DURATION_MS : (24 * 60 * 60 * 1000L);
-        activeSessions.put(token, System.currentTimeMillis() + duration);
+        long expiry = System.currentTimeMillis() + duration;
 
-        return token;
+        boolean isAdmin = "jonizz_dev".equalsIgnoreCase(user.getUsername())
+                || (user.getRoleId() != null && user.getRoleId() == 1L)
+                || (user.getRoleName() != null && user.getRoleName().toUpperCase().contains("ANALITIK"));
+
+        SessionInfo session = new SessionInfo(user.getId(), user.getUsername(), user.getFullName(), user.getRoleId(), user.getRoleName(), isAdmin, expiry);
+        activeSessions.put(token, session);
+
+        return Map.of(
+                "token", token,
+                "isAdmin", isAdmin,
+                "user", Map.of(
+                        "id", user.getId(),
+                        "username", user.getUsername(),
+                        "fullName", user.getFullName(),
+                        "roleId", user.getRoleId(),
+                        "roleName", user.getRoleName() != null ? user.getRoleName() : "USER",
+                        "roleDisplayName", user.getRoleDisplayName() != null ? user.getRoleDisplayName() : "Foydalanuvchi",
+                        "classCode", user.getClassCode() != null ? user.getClassCode() : "",
+                        "telegram", user.getTelegramContact() != null ? user.getTelegramContact() : "",
+                        "phone", user.getPhone() != null ? user.getPhone() : ""
+                )
+        );
     }
 
     public boolean validateToken(String token) {
         if (token == null || token.isBlank()) return false;
-        Long expiry = activeSessions.get(token);
-        if (expiry == null) return false;
-        if (System.currentTimeMillis() > expiry) {
+        SessionInfo s = activeSessions.get(token);
+        if (s == null) return false;
+        if (System.currentTimeMillis() > s.expiry()) {
             activeSessions.remove(token);
             return false;
         }
         return true;
+    }
+
+    public SessionInfo getSession(String token) {
+        if (!validateToken(token)) return null;
+        return activeSessions.get(token);
+    }
+
+    public boolean isAdmin(String token) {
+        SessionInfo s = getSession(token);
+        return s != null && s.isAdmin();
     }
 
     public void logout(String token) {
@@ -81,17 +137,28 @@ public class AuthService {
         }
     }
 
-    public synchronized void changePassword(String oldPass, String newPass, String clientIp) {
-        if (!this.adminPassword.equals(oldPass)) {
+    public synchronized void changePassword(Long userId, String oldPass, String newPass, String clientIp) {
+        SystemUser user = roleService.getUserById(userId);
+        if (user == null) {
+            throw new IllegalArgumentException("Foydalanuvchi topilmadi!");
+        }
+
+        String userPass = user.getPassword();
+        boolean passMatch = (userPass != null && userPass.equals(oldPass))
+                || ("jonizz_dev".equalsIgnoreCase(user.getUsername()) && defaultAdminPassword.equals(oldPass));
+
+        if (!passMatch) {
             registerFailedAttempt(clientIp);
             throw new IllegalArgumentException("Amaldagi parol noto'g'ri!");
         }
         if (newPass == null || newPass.trim().length() < 6) {
             throw new IllegalArgumentException("Yangi parol kamida 6 ta belgidan iborat bo'lishi kerak!");
         }
-        this.adminPassword = newPass.trim();
-        // Invalidate other sessions
-        activeSessions.clear();
+
+        roleService.updatePassword(userId, newPass.trim());
+        if ("jonizz_dev".equalsIgnoreCase(user.getUsername())) {
+            this.defaultAdminPassword = newPass.trim();
+        }
     }
 
     private void checkIpBlocked(String clientIp) {
@@ -119,6 +186,6 @@ public class AuthService {
 
     private void cleanExpiredSessions() {
         long now = System.currentTimeMillis();
-        activeSessions.entrySet().removeIf(e -> e.getValue() < now);
+        activeSessions.entrySet().removeIf(e -> e.getValue().expiry() < now);
     }
 }

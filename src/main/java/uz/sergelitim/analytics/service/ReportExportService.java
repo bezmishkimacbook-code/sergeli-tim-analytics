@@ -402,7 +402,13 @@ public class ReportExportService {
                     for (int i = 0; i < headers.length; i++) sheet.autoSizeColumn(i);
                 }
 
-                wb.write(out);
+                if (wb.getNumberOfSheets() == 0) {
+                Sheet fb = wb.createSheet("Tahliliy hisobot");
+                Row r0 = fb.createRow(0);
+                r0.createCell(0).setCellValue("SERGELI TIM — " + getScopeTitle(req));
+            }
+
+            wb.write(out);
                 return out.toByteArray();
             }
 
@@ -411,8 +417,155 @@ public class ReportExportService {
             List<Certificate> certs = certificateService.getAllCertificates();
             List<BsbChsb> bsbList = bsbChsbService.getAll();
             List<SchoolEvent> events = eventService.getAllEvents();
+            String code = req.getReportCode() != null ? req.getReportCode().toUpperCase().trim() : "";
 
-            // Sheet 1: O'quvchilar va Natijalar
+            // SPECIFIC CATALOG CATEGORY SHEET 1:
+            if (code.startsWith("CHSB")) {
+                Sheet chsbSheet = wb.createSheet("CHSB Tahlili");
+                int r = 0;
+                Row tRow = chsbSheet.createRow(r++);
+                tRow.createCell(0).setCellValue("SERGELI TIM — CHSB VA AKADEMIK O'ZLASHTIRISH HISOBOTI (" + code + ")");
+                tRow.getCell(0).setCellStyle(titleStyle);
+
+                Row dRow = chsbSheet.createRow(r++);
+                dRow.createCell(0).setCellValue("Mas'ul: Ta'lim va ilm-fan vaziri — Eshonqulov Javohir | Sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")));
+                r++;
+
+                String[] headers = {"№", "O'quvchi (F.I.SH.)", "Sinf", "Fan", "Chorak", "CHSB (maks 40)", "Yakuniy ball (maks 100)", "Daraja"};
+                Row h = chsbSheet.createRow(r++);
+                for (int i = 0; i < headers.length; i++) {
+                    Cell c = h.createCell(i);
+                    c.setCellValue(headers[i]);
+                    c.setCellStyle(headerStyle);
+                }
+
+                int num = 1;
+                for (BsbChsb b : bsbList) {
+                    Row row = chsbSheet.createRow(r++);
+                    row.createCell(0).setCellValue(num++);
+                    row.createCell(1).setCellValue(b.getStudentName());
+                    row.createCell(2).setCellValue(b.getClassCode());
+                    row.createCell(3).setCellValue(b.getSubject());
+                    row.createCell(4).setCellValue(b.getQuarter());
+                    row.createCell(5).setCellValue(b.getChsbScore());
+                    row.createCell(6).setCellValue(b.getFinalScore());
+                    String grade = b.getFinalScore() >= 86 ? "A'lo (5)" : (b.getFinalScore() >= 71 ? "Yaxshi (4)" : (b.getFinalScore() >= 55 ? "Qoniqarli (3)" : "Qoniqarsiz (2)"));
+                    row.createCell(7).setCellValue(grade);
+                    for (int j = 0; j < 8; j++) row.getCell(j).setCellStyle(dataStyle);
+                }
+
+                r++;
+                Row signRow = chsbSheet.createRow(r++);
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Ta'lim va ilm-fan vaziri: Eshonqulov Javohir (imzo: ___________)");
+                for (int i = 0; i < headers.length; i++) chsbSheet.autoSizeColumn(i);
+            } else if (code.startsWith("VAZ")) {
+                Sheet vazSheet = wb.createSheet("Vazirlar faoliyati");
+                int r = 0;
+                Row tRow = vazSheet.createRow(r++);
+                tRow.createCell(0).setCellValue("SERGELI TIM — MAKTAB PARLAMENTI VA VAZIRLAR MAHKAMASI FAOLIYATI");
+                tRow.getCell(0).setCellStyle(titleStyle);
+                r++;
+
+                String[] headers = {"№", "Vazirlik portfeli", "Vazir (F.I.SH.)", "Telefon", "Sinf", "KPI ko'rsatkichi", "Holati"};
+                Row h = vazSheet.createRow(r++);
+                for (int i = 0; i < headers.length; i++) {
+                    Cell c = h.createCell(i);
+                    c.setCellValue(headers[i]);
+                    c.setCellStyle(headerStyle);
+                }
+
+                String[][] ministers = {
+                    {"1", "Bosh vazir", "Ruziyeva Samira Sanjarovna", "+998 20 025 09 66", "10-01-A", "98.5%", "A'lo"},
+                    {"2", "Ta'lim va ilm-fan vaziri", "Eshonqulov Javohir Elyor o'g'li", "+998 90 011 47 43", "9-02-A", "96.2%", "A'lo"},
+                    {"3", "Raqamli texnologiyalar va IT vaziri", "To'xtayev Jahongir O'ktam o'g'li", "+998 90 322 67 64", "10-01-A", "99.8%", "Namunali"},
+                    {"4", "Sport vaziri", "Xayitov Ali Sanjar o'g'li", "+998 88 823 27 77", "9-02-A", "95.0%", "A'lo"},
+                    {"5", "Ekologiya vaziri", "Nurmaxammatova Dilnura Rabbim qizi", "+998 99 633 83 38", "10-01-A", "94.0%", "A'lo"},
+                    {"6", "Madaniyat va san'at vaziri", "Boyqo'ziyeva Muxlisa", "+998 90 123 45 67", "11-01-A", "93.5%", "A'lo"}
+                };
+
+                for (String[] m : ministers) {
+                    Row row = vazSheet.createRow(r++);
+                    for (int j = 0; j < m.length; j++) {
+                        row.createCell(j).setCellValue(m[j]);
+                        row.getCell(j).setCellStyle(dataStyle);
+                    }
+                }
+
+                r++;
+                Row signRow = vazSheet.createRow(r++);
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab Prezidenti / Bosh vazir: Ruziyeva Samira (imzo: ___________)");
+                for (int i = 0; i < headers.length; i++) vazSheet.autoSizeColumn(i);
+            } else if (code.startsWith("SPORT")) {
+                Sheet spSheet = wb.createSheet("Sport chempionatlari");
+                int r = 0;
+                Row tRow = spSheet.createRow(r++);
+                tRow.createCell(0).setCellValue("SERGELI TIM — MAKTAB SPORT MUSOBAQALARI VA CHEMPIONATLARI");
+                tRow.getCell(0).setCellStyle(titleStyle);
+                r++;
+
+                String[] headers = {"№", "Musobaqa nomi", "Sana", "Joylashuv", "G'olib sinf / O'quvchi", "Qatnashuvchilar soni"};
+                Row h = spSheet.createRow(r++);
+                for (int i = 0; i < headers.length; i++) {
+                    Cell c = h.createCell(i);
+                    c.setCellValue(headers[i]);
+                    c.setCellStyle(headerStyle);
+                }
+
+                int num = 1;
+                for (SchoolEvent ev : events.stream().filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport")) || (e.getTitle() != null && e.getTitle().toLowerCase().contains("sport"))).toList()) {
+                    Row row = spSheet.createRow(r++);
+                    row.createCell(0).setCellValue(num++);
+                    row.createCell(1).setCellValue(ev.getTitle());
+                    row.createCell(2).setCellValue(ev.getEventDate() != null ? ev.getEventDate() : "-");
+                    row.createCell(3).setCellValue(ev.getLocation() != null ? ev.getLocation() : "Maktab sport zali");
+                    row.createCell(4).setCellValue("1-o'rin (9-02-A)");
+                    row.createCell(5).setCellValue(ev.getParticipantCount());
+                    for (int j = 0; j < 6; j++) row.getCell(j).setCellStyle(dataStyle);
+                }
+
+                r++;
+                Row signRow = spSheet.createRow(r++);
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Sport vaziri: Xayitov Ali (imzo: ___________)");
+                for (int i = 0; i < headers.length; i++) spSheet.autoSizeColumn(i);
+            } else if (code.startsWith("ZAK")) {
+                Sheet zakSheet = wb.createSheet("Zakovat Ligasi");
+                int r = 0;
+                Row tRow = zakSheet.createRow(r++);
+                tRow.createCell(0).setCellValue("SERGELI TIM — INTELLEKTUAL ZAKOVAT VA BILIMDONLAR LIGASI");
+                tRow.getCell(0).setCellStyle(titleStyle);
+                r++;
+
+                String[] headers = {"O'rin", "Jamoa / Sinf", "Paralel", "To'plangan ochkolar", "G'alabalar", "Holati"};
+                Row h = zakSheet.createRow(r++);
+                for (int i = 0; i < headers.length; i++) {
+                    Cell c = h.createCell(i);
+                    c.setCellValue(headers[i]);
+                    c.setCellStyle(headerStyle);
+                }
+
+                String[][] standings = {
+                    {"1", "Intellekt (9-02-A)", "9-sinflar", "28", "6", "Lider"},
+                    {"2", "Ziyo (10-01-A)", "10-sinflar", "26", "5", "Faol"},
+                    {"3", "Bilimdon (11-01-A)", "11-sinflar", "24", "5", "Faol"},
+                    {"4", "Parvoz (8-01-A)", "8-sinflar", "20", "4", "O'rtacha"},
+                    {"5", "Yoshlik (7-01-A)", "7-sinflar", "18", "3", "O'rtacha"}
+                };
+
+                for (String[] s : standings) {
+                    Row row = zakSheet.createRow(r++);
+                    for (int j = 0; j < s.length; j++) {
+                        row.createCell(j).setCellValue(s[j]);
+                        row.getCell(j).setCellStyle(dataStyle);
+                    }
+                }
+
+                r++;
+                Row signRow = zakSheet.createRow(r++);
+                signRow.createCell(1).setCellValue("Tasdiqlayman: IT va intellektual loyihalar vaziri: To'xtayev Jahongir (imzo: ___________)");
+                for (int i = 0; i < headers.length; i++) zakSheet.autoSizeColumn(i);
+            }
+
+            // Sheet: O'quvchilar va Natijalar
             if (req.isIncStudentList()) {
                 Sheet sheet = wb.createSheet("O'quvchilar");
                 int rIdx = 0;
@@ -550,6 +703,12 @@ public class ReportExportService {
                     for (int j = 0; j < 7; j++) row.getCell(j).setCellStyle(dataStyle);
                 }
                 for (int i = 0; i < evHeaders.length; i++) evSheet.autoSizeColumn(i);
+            }
+
+            if (wb.getNumberOfSheets() == 0) {
+                Sheet fb = wb.createSheet("Tahliliy hisobot");
+                Row r0 = fb.createRow(0);
+                r0.createCell(0).setCellValue("SERGELI TIM — " + getScopeTitle(req));
             }
 
             wb.write(out);

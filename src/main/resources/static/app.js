@@ -35,6 +35,9 @@ async function checkAuth() {
     const data = await res.json();
     if (data.authenticated) {
       if (gate) gate.style.display = 'none';
+      state.isAdmin = data.isAdmin === true;
+      const adminBtn = document.getElementById('tabBtnAdmin');
+      if (adminBtn) adminBtn.style.display = state.isAdmin ? 'inline-flex' : 'none';
       initTabs();
       fetchAllData();
     } else {
@@ -75,6 +78,10 @@ async function handleAdminLogin(e) {
       } else {
         sessionStorage.setItem('stim_auth_token', authToken);
       }
+      state.isAdmin = data.isAdmin === true;
+      const adminBtn = document.getElementById('tabBtnAdmin');
+      if (adminBtn) adminBtn.style.display = state.isAdmin ? 'inline-flex' : 'none';
+
       const gate = document.getElementById('securityGate');
       if (gate) {
         gate.style.opacity = '0';
@@ -225,6 +232,9 @@ function switchTab(tabId) {
   if (tabId === 'roles') {
     renderRolesMatrix();
     renderSystemUsersTable();
+  }
+  if (tabId === 'admin') {
+    loadAdminUsers();
   }
 }
 
@@ -1979,16 +1989,27 @@ async function downloadCatalogReport(code, fmt) {
         reportCode: code,
         reportTitle: title,
         format: fmt,
-        scope: rep ? rep.targetScope : 'school'
+        scope: rep ? rep.targetScope : 'school',
+        incStudentList: true,
+        incCertificates: true,
+        incBsb: true,
+        incEvents: true,
+        incOfficialHeader: true,
+        incStarastaInfo: true
       })
     });
     if (!res.ok) throw new Error('Eksport xatosi');
 
     const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    let filename = `${code}_${title.replace(/[^a-zA-Z0-9_\u0400-\u04FF]/g, '_')}.${fmt}`;
+    const match = disposition.match(/filename="?([^";]+)"?/);
+    if (match && match[1]) filename = match[1];
+
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `sergeli_tim_${code}_${Date.now()}.${fmt}`;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -2129,4 +2150,245 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#039;');
+}
+
+// ==============================================
+// ADMIN PANEL (CHIEF ANALYST USER MANAGEMENT)
+// ==============================================
+state.adminUsers = [];
+
+async function loadAdminUsers() {
+  const tbody = document.getElementById('adminUsersTableBody');
+  if (!tbody) return;
+  tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px;">Yuklanmoqda...</td></tr>';
+
+  try {
+    const res = await fetch('/api/admin/users');
+    if (!res.ok) {
+      if (res.status === 403) {
+        tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:#ef4444;">Kirish taqiqlangan! Faqat Bosh analitik uchun ruxsat etilgan.</td></tr>';
+        return;
+      }
+      throw new Error();
+    }
+    const users = await res.json();
+    state.adminUsers = users;
+
+    // Update KPIs
+    const kpiTotal = document.getElementById('adminKpiTotalUsers');
+    if (kpiTotal) kpiTotal.textContent = users.length;
+    const kpiActive = document.getElementById('adminKpiActiveUsers');
+    if (kpiActive) kpiActive.textContent = users.filter(u => u.active).length;
+
+    renderAdminUsersTable();
+  } catch (err) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:#ef4444;">Foydalanuvchilarni yuklashda xatolik yuz berdi.</td></tr>';
+  }
+}
+
+function renderAdminUsersTable() {
+  const tbody = document.getElementById('adminUsersTableBody');
+  if (!tbody) return;
+
+  const query = (document.getElementById('adminUserSearchInput')?.value || '').toLowerCase().trim();
+  const filtered = state.adminUsers.filter(u => {
+    if (!query) return true;
+    return (u.fullName || '').toLowerCase().includes(query) ||
+           (u.username || '').toLowerCase().includes(query) ||
+           (u.classCode || '').toLowerCase().includes(query) ||
+           (u.roleName || '').toLowerCase().includes(query);
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:20px; color:var(--text-muted);">Hech qanday foydalanuvchi topilmadi</td></tr>';
+    return;
+  }
+
+  const roleMap = {
+    1: 'Bosh analitik (Admin)',
+    2: 'Bosh vazir',
+    3: 'Ta\'lim va ilm-fan vaziri',
+    4: 'IT va raqamli texnologiyalar vaziri',
+    5: 'Sport vaziri',
+    6: 'Sinf sardori'
+  };
+
+  tbody.innerHTML = filtered.map((u, idx) => {
+    const isMaster = u.id === 1;
+    const roleTitle = roleMap[u.roleId] || u.roleName || `Rol #${u.roleId}`;
+    const statusBadge = u.active
+      ? '<span class="badge" style="background:rgba(34,197,94,0.15); color:#22c55e; border:1px solid rgba(34,197,94,0.3);">Faol</span>'
+      : '<span class="badge" style="background:rgba(239,68,68,0.15); color:#ef4444; border:1px solid rgba(239,68,68,0.3);">Bloklangan</span>';
+
+    return `
+      <tr>
+        <td>${idx + 1}</td>
+        <td>
+          <b>${escapeHtml(u.fullName)}</b>
+          ${isMaster ? '<span style="margin-left:6px; font-size:11px; background:#0284c7; color:#fff; padding:2px 6px; border-radius:4px;">Asosiy</span>' : ''}
+        </td>
+        <td><code>${escapeHtml(u.username)}</code></td>
+        <td><span class="badge" style="background:rgba(56,189,248,0.1); color:#38bdf8;">${escapeHtml(roleTitle)}</span></td>
+        <td>${escapeHtml(u.classCode || '-')}</td>
+        <td>${u.telegramContact ? `<a href="https://t.me/${u.telegramContact.replace('@','')}" target="_blank">${escapeHtml(u.telegramContact)}</a>` : '-'}</td>
+        <td>${escapeHtml(u.phone || '-')}</td>
+        <td>${statusBadge}</td>
+        <td style="text-align:right; white-space:nowrap;">
+          <button class="btn small" onclick="openResetPasswordModal(${u.id}, '${escapeHtml(u.username)}')" title="Parolni yangilash" style="padding:4px 8px; font-size:12px; margin-right:4px;">
+            🔑 Parol
+          </button>
+          ${!isMaster ? `
+            <button class="btn small" onclick="toggleUserStatus(${u.id})" title="${u.active ? 'Bloklash' : 'Faollashtirish'}" style="padding:4px 8px; font-size:12px; margin-right:4px; ${u.active ? 'color:#f59e0b;' : 'color:#22c55e;'}">
+              ${u.active ? 'Bloklash' : 'Faollashtirish'}
+            </button>
+            <button class="btn small" onclick="deleteAdminUser(${u.id}, '${escapeHtml(u.username)}')" title="O'chirish" style="padding:4px 8px; font-size:12px; color:#ef4444;">
+              🗑
+            </button>
+          ` : ''}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function filterAdminUsers() {
+  renderAdminUsersTable();
+}
+
+function openCreateUserModal() {
+  document.getElementById('adminCreateUserForm').reset();
+  openModal('adminCreateUserModal');
+}
+
+async function submitCreateUser(e) {
+  if (e) e.preventDefault();
+  const fullName = document.getElementById('adminNewFullName').value.trim();
+  const username = document.getElementById('adminNewUsername').value.trim();
+  const password = document.getElementById('adminNewPassword').value;
+  const roleId = parseInt(document.getElementById('adminNewRoleId').value, 10);
+  const classCode = document.getElementById('adminNewClassCode').value.trim();
+  const telegram = document.getElementById('adminNewTelegram').value.trim();
+  const phone = document.getElementById('adminNewPhone').value.trim();
+
+  try {
+    const res = await fetch('/api/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fullName,
+        username,
+        password,
+        roleId,
+        classCode,
+        telegramContact: telegram,
+        phone,
+        active: true
+      })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast('⚠️ ' + (data.error || 'Akkount yaratishda xatolik!'));
+      return;
+    }
+    closeModal('adminCreateUserModal');
+    showToast(`✅ "${username}" akkounti muvaffaqiyatli yaratildi!`);
+    loadAdminUsers();
+  } catch (err) {
+    showToast('⚠️ Server bilan aloqa uzildi');
+  }
+}
+
+function openResetPasswordModal(userId, username) {
+  document.getElementById('adminResetPasswordForm').reset();
+  document.getElementById('adminResetUserId').value = userId;
+  document.getElementById('adminResetTargetDesc').innerHTML = `Foydalanuvchi: <b>${escapeHtml(username)}</b> (ID: ${userId})`;
+  openModal('adminResetPasswordModal');
+}
+
+async function submitResetPassword(e) {
+  if (e) e.preventDefault();
+  const userId = document.getElementById('adminResetUserId').value;
+  const newPassword = document.getElementById('adminResetNewPassword').value;
+
+  try {
+    const res = await fetch(`/api/admin/users/${userId}/password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newPassword })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast('⚠️ ' + (data.error || 'Parolni yangilashda xatolik!'));
+      return;
+    }
+    closeModal('adminResetPasswordModal');
+    showToast('✅ Parol muvaffaqiyatli yangilandi!');
+    loadAdminUsers();
+  } catch (err) {
+    showToast('⚠️ Server bilan aloqa uzildi');
+  }
+}
+
+async function toggleUserStatus(userId) {
+  try {
+    const res = await fetch(`/api/admin/users/${userId}/toggle`, {
+      method: 'POST'
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast('⚠️ ' + (data.error || 'Holatni o\'zgartirishda xatolik!'));
+      return;
+    }
+    showToast('✅ Akkount holati o\'zgartirildi');
+    loadAdminUsers();
+  } catch (err) {
+    showToast('⚠️ Server bilan aloqa uzildi');
+  }
+}
+
+async function deleteAdminUser(userId, username) {
+  if (!confirm(`Haqiqatan ham "${username}" akkountini o'chirmoqchimisiz?`)) {
+    return;
+  }
+  try {
+    const res = await fetch(`/api/admin/users/${userId}`, {
+      method: 'DELETE'
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast('⚠️ ' + (data.error || 'Akkountni o\'chirishda xatolik!'));
+      return;
+    }
+    showToast(`✅ "${username}" akkounti o'chirildi`);
+    loadAdminUsers();
+  } catch (err) {
+    showToast('⚠️ Server bilan aloqa uzildi');
+  }
+}
+
+function openMasterPasswordModal() {
+  document.getElementById('adminMasterPasswordForm').reset();
+  openModal('adminMasterPasswordModal');
+}
+
+async function submitMasterPassword(e) {
+  if (e) e.preventDefault();
+  const newPassword = document.getElementById('adminMasterNewPassword').value;
+
+  try {
+    const res = await fetch('/api/admin/users/1/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newPassword })
+    });
+    const data = await res.json();
+    if (!res.ok || data.error) {
+      showToast('⚠️ ' + (data.error || 'Asosiy parolni yangilashda xatolik!'));
+      return;
+    }
+    closeModal('adminMasterPasswordModal');
+    showToast('🎉 Bosh analitik (jonizz_dev) maxfiy paroli yangilandi!');
+  } catch (err) {
+    showToast('⚠️ Server bilan aloqa uzildi');
+  }
 }

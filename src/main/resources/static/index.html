@@ -80,6 +80,7 @@
         <button class="pill-btn" data-tab="events">Tadbirlar</button>
         <button class="pill-btn" data-tab="leaderboard">Reyting</button>
         <button class="pill-btn" data-tab="roles">Rollar va Ruxsatlar</button>
+        <button class="pill-btn" data-tab="admin" id="tabBtnAdmin" style="display:none; color:#38bdf8; font-weight:700;">⚙️ Boshqaruv (Admin)</button>
       </nav>
 
       <div class="topbar-actions">
@@ -595,6 +596,74 @@
 
       <!-- CATALOG GRID / LIST -->
       <div class="catalog-list" id="reportCatalogList"></div>
+    </section>
+
+    <!-- 11. TAB: BOSHQARUV (CHIEF ANALYST ADMIN PANEL) -->
+    <section id="tab-admin" class="tab-pane" style="display:none;">
+      <div class="section-head" style="align-items:flex-start; margin-bottom:20px;">
+        <div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <h1 style="margin:0;">Boshqaruv va Xavfsizlik Paneli</h1>
+            <span class="badge" style="background:#0284c7; color:#fff; font-weight:700; font-size:12px;">Bosh analitik zonasi 🔒</span>
+          </div>
+          <p style="margin-top:6px; color:var(--text-muted);">
+            Tizim foydalanuvchilari akkountlarini yaratish, parollarni yangilash va ruxsatlarni boshqarish
+          </p>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn primary" onclick="openCreateUserModal()">+ Yangi akkount yaratish</button>
+          <button class="btn" onclick="openMasterPasswordModal()" style="background:rgba(56,189,248,0.15); border:1px solid rgba(56,189,248,0.3); color:#38bdf8; font-weight:600;">🔑 Asosiy parolni yangilash</button>
+        </div>
+      </div>
+
+      <!-- KPI ROW -->
+      <div class="kpi-grid" style="margin-bottom:24px;">
+        <div class="kpi-card">
+          <div class="kpi-label">Jami tizim foydalanuvchilari</div>
+          <div class="kpi-val" id="adminKpiTotalUsers">0</div>
+          <div class="kpi-sub">Barcha vazirlar va sardorlar</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Faol akkountlar</div>
+          <div class="kpi-val" id="adminKpiActiveUsers" style="color:#22c55e;">0</div>
+          <div class="kpi-sub">Tizimga kirish huquqiga ega</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Xavfsizlik darajasi</div>
+          <div class="kpi-val" style="color:#38bdf8; font-size:20px;">🔒 Yuqori himoya</div>
+          <div class="kpi-sub">Brute-force filtri: 5 xato = 15 min blok</div>
+        </div>
+      </div>
+
+      <!-- USERS TABLE CARD -->
+      <div class="card">
+        <div class="card-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+          <h3 style="margin:0;">Tizim foydalanuvchilari va kirish huquqlari</h3>
+          <div style="max-width:320px; width:100%;">
+            <input type="text" id="adminUserSearchInput" class="form-control" placeholder="F.I.SH. yoki login bo'yicha qidirish..." oninput="filterAdminUsers()">
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:50px;">№</th>
+                <th>F.I.SH.</th>
+                <th>Login</th>
+                <th>Lavozimi / Roli</th>
+                <th>Sinf</th>
+                <th>Telegram</th>
+                <th>Telefon</th>
+                <th>Holati</th>
+                <th style="text-align:right;">Amallar</th>
+              </tr>
+            </thead>
+            <tbody id="adminUsersTableBody">
+              <tr><td colspan="9" style="text-align:center; padding:20px;">Yuklanmoqda...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
     </section>
 
   </main>
@@ -1157,6 +1226,116 @@
       <div class="modal-foot">
         <button class="btn" onclick="closeModal('reportPreviewModal')">Yopish</button>
       </div>
+    </div>
+  </div>
+
+  <!-- ============================================== -->
+  <!-- MODAL: ADMIN CREATE USER                       -->
+  <!-- ============================================== -->
+  <div class="modal-overlay" id="adminCreateUserModal">
+    <div class="modal-card" style="max-width:540px;">
+      <div class="modal-head">
+        <h3>Yangi foydalanuvchi akkountini yaratish</h3>
+        <button class="btn-icon" onclick="closeModal('adminCreateUserModal')">✕</button>
+      </div>
+      <form id="adminCreateUserForm" onsubmit="submitCreateUser(event)">
+        <div class="modal-body">
+          <div class="form-group">
+            <label>To'liq F.I.SH.: <span style="color:red;">*</span></label>
+            <input type="text" id="adminNewFullName" class="form-control" placeholder="Masalan: Karimova Dilnoza" required>
+          </div>
+          <div class="form-group">
+            <label>Login (Foydalanuvchi nomi): <span style="color:red;">*</span></label>
+            <input type="text" id="adminNewUsername" class="form-control" placeholder="Masalan: karimova_d" required>
+          </div>
+          <div class="form-group">
+            <label>Dastlabki parol: <span style="color:red;">*</span></label>
+            <input type="password" id="adminNewPassword" class="form-control" placeholder="Kamida 6 ta belgi" required minlength="6">
+          </div>
+          <div class="form-group">
+            <label>Lavozimi va Roli:</label>
+            <select id="adminNewRoleId" class="form-control">
+              <option value="6">Sinf sardori (faqat o'z sinfini boshqarish)</option>
+              <option value="2">Bosh vazir (monitoring va umumiy nazorat)</option>
+              <option value="3">Ta'lim va ilm-fan vaziri</option>
+              <option value="4">Raqamli texnologiyalar va IT vaziri</option>
+              <option value="5">Sport vaziri</option>
+              <option value="1">Bosh analitik (Administrator)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Biriktirilgan sinf (Sardorlar uchun):</label>
+            <input type="text" id="adminNewClassCode" class="form-control" placeholder="Masalan: 9-02-A yoki 9-B">
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
+            <div class="form-group">
+              <label>Telegram username:</label>
+              <input type="text" id="adminNewTelegram" class="form-control" placeholder="@username">
+            </div>
+            <div class="form-group">
+              <label>Telefon raqam:</label>
+              <input type="text" id="adminNewPhone" class="form-control" placeholder="+998 90 123 45 67">
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="closeModal('adminCreateUserModal')">Bekor qilish</button>
+          <button type="submit" class="btn primary">Akkountni yaratish ➔</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================== -->
+  <!-- MODAL: ADMIN RESET USER PASSWORD               -->
+  <!-- ============================================== -->
+  <div class="modal-overlay" id="adminResetPasswordModal">
+    <div class="modal-card" style="max-width:420px;">
+      <div class="modal-head">
+        <h3>Parolni qayta o'rnatish</h3>
+        <button class="btn-icon" onclick="closeModal('adminResetPasswordModal')">✕</button>
+      </div>
+      <form id="adminResetPasswordForm" onsubmit="submitResetPassword(event)">
+        <input type="hidden" id="adminResetUserId">
+        <div class="modal-body">
+          <p id="adminResetTargetDesc" style="font-size:13px; color:var(--text-muted); margin-bottom:14px;"></p>
+          <div class="form-group">
+            <label>Yangi maxfiy parol: <span style="color:red;">*</span></label>
+            <input type="password" id="adminResetNewPassword" class="form-control" placeholder="Kamida 6 ta belgi" required minlength="6">
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="closeModal('adminResetPasswordModal')">Bekor qilish</button>
+          <button type="submit" class="btn primary">Parolni yangilash</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============================================== -->
+  <!-- MODAL: MASTER CHIEF ANALYST PASSWORD           -->
+  <!-- ============================================== -->
+  <div class="modal-overlay" id="adminMasterPasswordModal">
+    <div class="modal-card" style="max-width:420px;">
+      <div class="modal-head">
+        <h3>Asosiy administrator parolini yangilash</h3>
+        <button class="btn-icon" onclick="closeModal('adminMasterPasswordModal')">✕</button>
+      </div>
+      <form id="adminMasterPasswordForm" onsubmit="submitMasterPassword(event)">
+        <div class="modal-body">
+          <p style="font-size:13px; color:var(--text-muted); margin-bottom:14px;">
+            Bosh analitik (<b>jonizz_dev</b>) hisobi uchun yangi kuchli parol o'rnating.
+          </p>
+          <div class="form-group">
+            <label>Yangi parol: <span style="color:red;">*</span></label>
+            <input type="password" id="adminMasterNewPassword" class="form-control" placeholder="Kamida 8 ta belgi" required minlength="8">
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn" onclick="closeModal('adminMasterPasswordModal')">Bekor qilish</button>
+          <button type="submit" class="btn primary">O'zgartirish</button>
+        </div>
+      </form>
     </div>
   </div>
 

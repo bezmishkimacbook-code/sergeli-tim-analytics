@@ -10,9 +10,18 @@ public class SystemUser {
     private String classCode;
     private String telegramContact;
     private String phone;
+    private String password;
     private boolean active;
 
     public SystemUser() {}
+
+    public String getPassword() {
+        return password;
+    }
+
+    public void setPassword(String password) {
+        this.password = password;
+    }
 
     public Long getId() {
         return id;

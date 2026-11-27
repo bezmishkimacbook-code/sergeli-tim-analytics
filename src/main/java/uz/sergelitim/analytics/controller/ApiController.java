@@ -330,13 +330,30 @@ public class ApiController {
                         req.setScope((String) repMeta.getOrDefault("targetScope", "school"));
                     }
                 }
+                req.setIncStudentList(true);
+                req.setIncCertificates(true);
+                req.setIncBsb(true);
+                req.setIncChsb(true);
+                req.setIncEvents(true);
+                req.setIncOfficialHeader(true);
+                req.setIncStarastaInfo(true);
+            } else if (!req.isIncStudentList() && !req.isIncCertificates() && !req.isIncBsb() && !req.isIncEvents()) {
+                req.setIncStudentList(true);
+                req.setIncCertificates(true);
+                req.setIncBsb(true);
+                req.setIncChsb(true);
+                req.setIncEvents(true);
+                req.setIncOfficialHeader(true);
+                req.setIncStarastaInfo(true);
             }
 
             byte[] fileBytes = reportExportService.generateReport(req);
             String fmt = req.getFormat() != null ? req.getFormat().toLowerCase().trim() : "xlsx";
 
             String codePart = (req.getReportCode() != null && !req.getReportCode().isBlank()) ? req.getReportCode() + "_" : "";
-            String filename = "sergeli_tim_" + codePart + System.currentTimeMillis() + "." + fmt;
+            String cleanTitle = req.getReportTitle() != null ? req.getReportTitle().replaceAll("[^a-zA-Z0-9_\\u0400-\\u04FF]", "_") : "hisobot";
+            if (cleanTitle.length() > 35) cleanTitle = cleanTitle.substring(0, 35);
+            String filename = codePart + cleanTitle + "." + fmt;
             MediaType mediaType = switch (fmt) {
                 case "xlsx", "excel" -> MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
                 case "docx", "word" -> MediaType.parseMediaType("application/vnd.openxmlformats-officedocument.wordprocessingml.document");

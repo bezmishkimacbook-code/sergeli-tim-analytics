@@ -28,7 +28,8 @@ public class AuthController {
         try {
             String clientIp = getClientIp(request);
             boolean rem = req.rememberMe() != null && req.rememberMe();
-            String token = authService.login(req.username(), req.password(), rem, clientIp);
+            Map<String, Object> result = authService.login(req.username(), req.password(), rem, clientIp);
+            String token = (String) result.get("token");
 
             Cookie cookie = new Cookie("SERGELI_AUTH_TOKEN", token);
             cookie.setPath("/");
@@ -39,18 +40,15 @@ public class AuthController {
             return ResponseEntity.ok(Map.of(
                     "success", true,
                     "token", token,
-                    "user", Map.of(
-                            "username", "jonizz_dev",
-                            "fullName", "To'xtayev Jahongir O'ktam o'g'li",
-                            "role", "Bosh analitik",
-                            "telegram", "@jonizz_devvvv"
-                    )
+                    "isAdmin", result.get("isAdmin"),
+                    "user", result.get("user")
             ));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "error", e.getMessage()));
         } catch (IllegalStateException e) {
             return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).body(Map.of("success", false, "error", e.getMessage()));
         } catch (Exception e) {
+            e.printStackTrace();
             return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR).body(Map.of("success", false, "error", "Server xatosi"));
         }
     }
@@ -73,14 +71,17 @@ public class AuthController {
     @GetMapping("/status")
     public ResponseEntity<?> checkStatus(HttpServletRequest request) {
         String token = extractToken(request);
-        boolean valid = authService.validateToken(token);
-        if (valid) {
+        AuthService.SessionInfo s = authService.getSession(token);
+        if (s != null) {
             return ResponseEntity.ok(Map.of(
                     "authenticated", true,
+                    "isAdmin", s.isAdmin(),
                     "user", Map.of(
-                            "username", "jonizz_dev",
-                            "fullName", "To'xtayev Jahongir O'ktam o'g'li",
-                            "role", "Bosh analitik"
+                            "id", s.userId(),
+                            "username", s.username(),
+                            "fullName", s.fullName(),
+                            "roleId", s.roleId() != null ? s.roleId() : 0,
+                            "roleName", s.roleName() != null ? s.roleName() : ""
                     )
             ));
         }
@@ -91,10 +92,11 @@ public class AuthController {
     public ResponseEntity<?> changePassword(@RequestBody ChangePasswordRequest req, HttpServletRequest request) {
         try {
             String token = extractToken(request);
-            if (!authService.validateToken(token)) {
+            AuthService.SessionInfo s = authService.getSession(token);
+            if (s == null) {
                 return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("success", false, "error", "Kirish talab qilinadi!"));
             }
-            authService.changePassword(req.oldPassword(), req.newPassword(), getClientIp(request));
+            authService.changePassword(s.userId(), req.oldPassword(), req.newPassword(), getClientIp(request));
             return ResponseEntity.ok(Map.of("success", true, "message", "Parol muvaffaqiyatli o'zgartirildi!"));
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("success", false, "error", e.getMessage()));
