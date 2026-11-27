@@ -218,7 +218,7 @@ public class TelegramBotService {
                 return;
             } else {
                 String err = "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar to'liq aniqlanmadi.") +
-                        "\n\nMarhamat, quyidagi ko'rinishda yuboring:\n`9-B Sanjarova Samira IELTS 7.5`\n\nYoki bekor qilish uchun '❌ Bekor qilish' ni bosing.";
+                        "\n\nMarhamat, quyidagi ko'rinishda yuboring:\n`9-B Aliyev Vali IELTS 7.5`\n\nYoki bekor qilish uchun '❌ Bekor qilish' ni bosing.";
                 bot.execute(new SendMessage(chatId, err).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
                 return;
             }
@@ -271,11 +271,11 @@ public class TelegramBotService {
                     **Namuna (ustun shaklida):**
                     `/cert`
                     `Sinf: 9-B`
-                    `O'quvchi: Sanjarova Samira`
+                    `O'quvchi: Aliyev Vali`
                     `Sertifikat: IELTS 7.5`
                     `Ball: 7.5`
 
-                    *(Yoki qisqa: `9-B Sanjarova Samira IELTS 7.5`)*
+                    *(Yoki qisqa: `9-B Aliyev Vali IELTS 7.5`)*
                     """;
                 bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
                 return;
@@ -395,7 +395,7 @@ public class TelegramBotService {
 
         if ("album_one_student".equals(data)) {
             ms.mode = "ONE_STUDENT";
-            String prompt = String.format("📌 Ushbu barcha **%d ta** sertifikat qaysi sinf va o'quvchiga tegishli?\nMasalan: `9-B Samira Sanjarova`", ms.fileUrls.size());
+            String prompt = String.format("📌 Ushbu barcha **%d ta** sertifikat qaysi sinf va o'quvchiga tegishli?\nMasalan: `9-B Aliyev Vali`", ms.fileUrls.size());
             bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
         } else if ("album_multi_students".equals(data)) {
             ms.mode = "EACH_STUDENT";
@@ -413,7 +413,7 @@ public class TelegramBotService {
         }
 
         String fileUrl = ms.fileUrls.get(ms.currentIndex);
-        String prompt = String.format("📌 **%d / %d rasm**:\nUshbu sertifikat kimniki? (Sinf, o'quvchi va yo'nalish)\nMasalan: `9-B Samira Sanjarova - IELTS 7.5`",
+        String prompt = String.format("📌 **%d / %d rasm**:\nUshbu sertifikat kimniki? (Sinf, o'quvchi va yo'nalish)\nMasalan: `9-B Aliyev Vali - IELTS 7.5`",
                 (ms.currentIndex + 1), ms.fileUrls.size());
 
         try {
@@ -468,12 +468,12 @@ public class TelegramBotService {
             1️⃣ **Ustun ko'rinishida (rasm bilan birga):**
             `/cert`
             `Sinf: 9-B`
-            `O'quvchi: Sanjarova Samira`
+            `O'quvchi: Aliyev Vali`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
             2️⃣ **Qisqa ko'rinishda (Eng oson):**
-            `9-B Sanjarova Samira IELTS 7.5`
+            `9-B Aliyev Vali IELTS 7.5`
 
             💡 *Faqat fotosuratning o'zini yuborsangiz ham, bot sizdan o'quvchi ismini so'rab oladi.*
             """;
@@ -691,7 +691,7 @@ public class TelegramBotService {
 
             🚀 **Tezkor boshlash:**
             Sertifikat rasmini tashlang va izohiga yozing:
-            `9-B Sanjarova Samira IELTS 7.5`
+            `9-B Aliyev Vali IELTS 7.5`
 
             *(Yoki quyidagi tugmalardan birini tanlang)*
             """;
@@ -707,20 +707,20 @@ public class TelegramBotService {
 
             `/cert`
             `Sinf: 9-B`
-            `O'quvchi: Sanjarova Samira`
+            `O'quvchi: Aliyev Vali`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
             🔹 **2-usul: Bir qatorli qisqa format (Eng tez):**
             Sertifikat fotosuratini biriktirib, izohiga:
-            `9-B Sanjarova Samira IELTS 7.5`
+            `9-B Aliyev Vali IELTS 7.5`
 
             🔹 **3-usul: Shunchaki rasmni tashlash:**
             Fotosuratni izohsiz tashlasangiz, bot sizdan o'quvchi ismini so'rab oladi.
 
             🔹 **4-usul: O'quvchining shaxsiy fotosurati:**
             Fotosuratni biriktirib, izohiga:
-            `/photo 9-B Sanjarova Samira` deb yozing.
+            `/photo 9-B Aliyev Vali` deb yozing.
             """;
         bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
     }
@@ -746,13 +746,13 @@ public class TelegramBotService {
 
             `/cert`
             `Sinf: 9-B`
-            `O'quvchi: Sanjarova Samira`
+            `O'quvchi: Aliyev Vali`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
             2️⃣ **Qisqa ko'rinishda (Eng oson):**
             Rasmni biriktirib, izohiga:
-            `9-B Sanjarova Samira IELTS 7.5` deb yozing.
+            `9-B Aliyev Vali IELTS 7.5` deb yozing.
 
             3️⃣ **Avval rasmni yuborish:**
             Rasmni shunchaki botga tashlang, bot o'zi sizdan o'quvchi ma'lumotlarini so'raydi.
@@ -939,21 +939,21 @@ public class TelegramBotService {
                 **1) Bitta sertifikat:**
                 /cert
                 Sinf: 9-B
-                O'quvchi: Samira Sanjarova
+                O'quvchi: Aliyev Vali
                 Sertifikat: IELTS Academic 7.5
                 Ball: 7.5
                 
                 **2) Bitta o'quvchiga bir nechta sertifikat:**
-                /cert 9-B Samira Sanjarova
+                /cert 9-B Aliyev Vali
                 1. IELTS Academic 7.5
                 2. SAT 1400
                 3. IT Python sertifikati
                 
                 **3) Butun sinf bo'yicha bir martada (Ommaviy):**
                 /certs 9-B
-                1. Samira Sanjarova - IELTS 7.5
-                2. Akmal Kushmuradov - SAT 1400
-                3. Dilshod Karimov - Milliy sertifikat B2
+                1. Aliyev Vali - IELTS 7.5
+                2. Karimov Sardor - SAT 1400
+                3. Rustamov Jasur - Milliy sertifikat B2
                 """).parseMode(ParseMode.Markdown));
             return;
         }
@@ -1211,7 +1211,7 @@ public class TelegramBotService {
     private boolean saveSingleCertFromText(long chatId, String text, String fileUrl, String sender) {
         ParsedCertInfo info = parseCertInfo(text);
         if (!info.valid) {
-            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B Samira Sanjarova IELTS 7.5`"));
+            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B Aliyev Vali IELTS 7.5`"));
             return false;
         }
         saveParsedCert(chatId, info, fileUrl, sender);
@@ -1221,7 +1221,7 @@ public class TelegramBotService {
     private void saveAllCertsToOneStudent(long chatId, String text, List<String> fileUrls, String sender) {
         ParsedCertInfo info = parseCertInfo(text);
         if (!info.valid) {
-            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B Samira Sanjarova`"));
+            bot.execute(new SendMessage(chatId, "⚠️ " + (info.errorMsg != null ? info.errorMsg : "Ma'lumotlar aniqlanmadi.") + "\nMasalan: `9-B Aliyev Vali`"));
             return;
         }
 
@@ -1259,7 +1259,7 @@ public class TelegramBotService {
     private void handleFastPhotoSubmission(long chatId, String caption, Update u) {
         String[] parts = caption.trim().split("\\s+", 3);
         if (parts.length < 3) {
-            bot.execute(new SendMessage(chatId, "⚠️ Foydalanish: rasmni yuborib izohiga `/photo [sinf] [ism]` yozing. Masalan:\n`/photo 9-b Samira`"));
+            bot.execute(new SendMessage(chatId, "⚠️ Foydalanish: rasmni yuborib izohiga `/photo [sinf] [ism]` yozing. Masalan:\n`/photo 9-B Aliyev Vali`"));
             return;
         }
         String rawClass = parts[1];

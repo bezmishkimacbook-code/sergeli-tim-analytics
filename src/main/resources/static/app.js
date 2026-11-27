@@ -2387,7 +2387,7 @@ async function submitMasterPassword(e) {
       return;
     }
     closeModal('adminMasterPasswordModal');
-    showToast('🎉 Bosh analitik (jonizz_dev) maxfiy paroli yangilandi!');
+    showToast('🎉 Bosh analitik (Mr_Life) maxfiy paroli yangilandi!');
   } catch (err) {
     showToast('⚠️ Server bilan aloqa uzildi');
   }

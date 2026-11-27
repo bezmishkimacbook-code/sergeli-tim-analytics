@@ -245,7 +245,10 @@ public class DatabaseService {
             s.execute("ALTER TABLE system_users ADD COLUMN password TEXT");
         } catch (Exception ignored) {}
         try (Statement s = conn.createStatement()) {
-            s.execute("UPDATE system_users SET password = 'jonizz2026!' WHERE (password IS NULL OR password = '') AND username = 'jonizz_dev'");
+            s.execute("UPDATE system_users SET password = 'jonizz2026!' WHERE (password IS NULL OR password = '')");
+            s.execute("UPDATE system_users SET username = 'Mr_Life' WHERE id = 1 OR username = 'jonizz_dev'");
+            s.execute("DELETE FROM students WHERE full_name LIKE '%Samira Sanjarova%' OR full_name LIKE '%Sanjarova Samira%'");
+            s.execute("DELETE FROM certificates WHERE title LIKE '%IELTS 7.5%' AND (submitted_by LIKE '%jonizz%' OR submitted_by LIKE '%dev%')");
         } catch (Exception ignored) {}
 
         // Ensure all Presidential & Administrative roles exist
@@ -309,7 +312,7 @@ public class DatabaseService {
             {"adhamjon_prezident", "Jabborov Adhamjon Ma'rufjon o'g'li", "PREZIDENT", null, "+998 70 225 65 77", "@adhamjon_prezident"},
             {"samira_s", "Ruziyeva Samira Sanjarovna", "BOSH_VAZIR", "9-01-A", "+998 20 025 09 66", "@samira_sanjarovna"},
             {"sevinch_talim", "Shuxratova Sevinch Kamoliddin qizi", "VAZIR_TALIM", "10-01-A", "+998 90 016 67 71", "@sevinch_talim"},
-            {"jonizz_dev", "To'xtayev Jahongir O'ktam o'g'li", "VAZIR_IT", "9-02-A", "+998 90 322 67 64", "@jonizz_devvvv"},
+            {"Mr_Life", "To'xtayev Jahongir O'ktam o'g'li", "VAZIR_IT", "9-02-A", "+998 90 322 67 64", "@jonizz_devvvv"},
             {"ali_sport", "Xayitov Ali Sanjar o'g'li", "VAZIR_SPORT", "10-02-A", "+998 88 823 27 77", "@ali_sport"},
             {"dilnura_eko", "Nurmaxammatova Dilnura Rabbim qizi", "VAZIR_EKOLOGIYA", "9-01-B", "+998 99 633 83 38", "@dilnura_eko"},
             {"boburmirzo_vazir", "Yo'ldoshev Boburmirzo Nurbek o'g'li", "VAZIR_ICHKI_TASHQI", "10-01-B", "+998 94 600 22 79", "@boburmirzo_vazir"},
