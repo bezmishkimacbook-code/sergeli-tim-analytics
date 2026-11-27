@@ -1,0 +1,1441 @@
+package uz.sergelitim.analytics.service;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.SerializationFeature;
+
+// Explicit OpenPDF imports
+import com.lowagie.text.DocumentException;
+import com.lowagie.text.Element;
+import com.lowagie.text.FontFactory;
+import com.lowagie.text.PageSize;
+import com.lowagie.text.Paragraph;
+import com.lowagie.text.Phrase;
+import com.lowagie.text.pdf.PdfPCell;
+import com.lowagie.text.pdf.PdfPTable;
+import com.lowagie.text.pdf.PdfWriter;
+
+// Apache Commons CSV
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVPrinter;
+
+// Apache POI SS (Excel)
+import org.apache.poi.ss.usermodel.BorderStyle;
+import org.apache.poi.ss.usermodel.Cell;
+import org.apache.poi.ss.usermodel.CellStyle;
+import org.apache.poi.ss.usermodel.FillPatternType;
+import org.apache.poi.ss.usermodel.HorizontalAlignment;
+import org.apache.poi.ss.usermodel.IndexedColors;
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.Workbook;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+
+// Apache POI XWPF (Word)
+import org.apache.poi.xwpf.usermodel.ParagraphAlignment;
+import org.apache.poi.xwpf.usermodel.XWPFDocument;
+import org.apache.poi.xwpf.usermodel.XWPFParagraph;
+import org.apache.poi.xwpf.usermodel.XWPFRun;
+import org.apache.poi.xwpf.usermodel.XWPFTable;
+import org.apache.poi.xwpf.usermodel.XWPFTableRow;
+
+import org.springframework.stereotype.Service;
+import uz.sergelitim.analytics.model.*;
+
+import java.awt.Color;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+public class ReportExportService {
+
+    private final ClassService classService;
+    private final StudentService studentService;
+    private final CertificateService certificateService;
+    private final BsbChsbService bsbChsbService;
+    private final EventService eventService;
+    private final ObjectMapper objectMapper;
+
+    public static class ClassParticipationStat {
+        private String classCode;
+        private int registered;
+        private int attended;
+        private int absent;
+        private double rate;
+
+        public ClassParticipationStat(String classCode, int registered, int attended, int absent, double rate) {
+            this.classCode = classCode;
+            this.registered = registered;
+            this.attended = attended;
+            this.absent = absent;
+            this.rate = rate;
+        }
+
+        public String getClassCode() { return classCode; }
+        public int getRegistered() { return registered; }
+        public int getAttended() { return attended; }
+        public int getAbsent() { return absent; }
+        public double getRate() { return rate; }
+    }
+
+    public ReportExportService(ClassService classService,
+                               StudentService studentService,
+                               CertificateService certificateService,
+                               BsbChsbService bsbChsbService,
+                               EventService eventService) {
+        this.classService = classService;
+        this.studentService = studentService;
+        this.certificateService = certificateService;
+        this.bsbChsbService = bsbChsbService;
+        this.eventService = eventService;
+        this.objectMapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    }
+
+    public byte[] generateReport(ReportRequest req) throws Exception {
+        String fmt = req.getFormat() != null ? req.getFormat().toLowerCase().trim() : "xlsx";
+        return switch (fmt) {
+            case "xlsx", "excel" -> generateExcel(req);
+            case "docx", "word" -> generateWord(req);
+            case "pdf" -> generatePdf(req);
+            case "csv" -> generateCsv(req);
+            case "json" -> generateJson(req);
+            default -> generateExcel(req);
+        };
+    }
+
+    public boolean isEventRequest(ReportRequest req) {
+        if ("event".equalsIgnoreCase(req.getScope())) return true;
+        String code = req.getReportCode();
+        if (code != null) {
+            code = code.toUpperCase().trim();
+            if (code.startsWith("EV-") || code.startsWith("SPORT-") || code.startsWith("ZAK-")
+                    || code.startsWith("REP-31") || code.startsWith("REP-32") || code.startsWith("REP-33")
+                    || code.startsWith("REP-34") || code.startsWith("REP-35") || code.startsWith("REP-36")
+                    || code.startsWith("REP-37") || code.startsWith("REP-38") || code.startsWith("REP-39")
+                    || code.startsWith("REP-40")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public String[] getResponsibleMinisterForEvent(SchoolEvent ev) {
+        if (ev == null) {
+            return new String[]{"Bosh vazir", "Ruziyeva Samira Sanjarovna", "+998 20 025 09 66"};
+        }
+        String cat = (ev.getCategory() != null ? ev.getCategory() : "").toLowerCase();
+        String title = (ev.getTitle() != null ? ev.getTitle() : "").toLowerCase();
+
+        if (cat.contains("sport") || title.contains("sport") || title.contains("futbol") || title.contains("shaxmat") || title.contains("turnir")) {
+            return new String[]{"Sport vaziri", "Xayitov Ali Sanjar o'g'li", "+998 88 823 27 77"};
+        } else if (cat.contains("it") || cat.contains("raqamli") || title.contains("dasturlash") || title.contains("kiber") || title.contains("hackathon") || title.contains("kod")) {
+            return new String[]{"Raqamli texnologiyalar va IT vaziri", "To'xtayev Jahongir O'ktam o'g'li", "+998 90 322 67 64"};
+        } else if (cat.contains("ekologiya") || cat.contains("yashil") || title.contains("daraxt") || title.contains("eko") || title.contains("tabiat")) {
+            return new String[]{"Ekologiya vaziri", "Nurmaxammatova Dilnura Rabbim qizi", "+998 99 633 83 38"};
+        } else if (cat.contains("fan") || cat.contains("olimpiada") || cat.contains("innovatsiya") || title.contains("stem") || title.contains("robot") || title.contains("ixtiro")) {
+            return new String[]{"Fan va innovatsiyalar vaziri", "Sultonov Muhammad Hayotbek Shavkatovich", "+998 90 939 44 54"};
+        } else if (cat.contains("qizlar") || cat.contains("madaniyat") || title.contains("lobar") || title.contains("pazanda") || title.contains("tikuvchilik")) {
+            return new String[]{"Qizlar masalalari vaziri", "Turgunova Mohinur Mirabdullayevna", "+998 97 720 32 78"};
+        } else if (cat.contains("intizom") || cat.contains("forma") || title.contains("tashqi") || title.contains("ichki") || title.contains("nazorat")) {
+            return new String[]{"Ichki va tashqi ishlar vaziri", "Yo'ldoshev Boburmirzo Nurbek o'g'li", "+998 94 600 22 79"};
+        } else if (cat.contains("strategiya") || title.contains("swot") || title.contains("prognoz") || title.contains("kengash")) {
+            return new String[]{"Strategik rivojlanish va maslahatlar bo'yicha maslahatchi", "Maxramov Nursulton Dilshod o'g'li", "+998 94 899 00 63"};
+        } else if (cat.contains("ta'lim") || cat.contains("talim") || title.contains("dars") || title.contains("imtihon") || title.contains("zakovat") || title.contains("debat")) {
+            return new String[]{"Ta’lim va ilm-fan vaziri", "Shuxratova Sevinch Kamoliddin qizi", "+998 90 016 67 71"};
+        } else {
+            return new String[]{"Bosh vazir", "Ruziyeva Samira Sanjarovna", "+998 20 025 09 66"};
+        }
+    }
+
+    public List<ClassParticipationStat> calculateClassStats(List<EventParticipant> parts) {
+        Map<String, List<EventParticipant>> byClass = parts.stream()
+                .filter(p -> p.getClassCode() != null && !p.getClassCode().isBlank())
+                .collect(Collectors.groupingBy(EventParticipant::getClassCode, TreeMap::new, Collectors.toList()));
+
+        List<ClassParticipationStat> list = new ArrayList<>();
+        for (Map.Entry<String, List<EventParticipant>> entry : byClass.entrySet()) {
+            String cls = entry.getKey();
+            List<EventParticipant> listForCls = entry.getValue();
+            int reg = listForCls.size();
+            int att = (int) listForCls.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
+            int abs = reg - att;
+            double rate = reg > 0 ? (att * 100.0 / reg) : 0.0;
+            list.add(new ClassParticipationStat(cls, reg, att, abs, rate));
+        }
+        return list;
+    }
+
+    private List<Student> filterStudents(ReportRequest req) {
+        List<Student> all = studentService.getAllStudents();
+        String scope = req.getScope();
+        String target = req.getTargetId();
+
+        if ("class".equalsIgnoreCase(scope) && target != null && !target.isBlank()) {
+            return all.stream()
+                    .filter(s -> s.getClassCode().equalsIgnoreCase(target) || (s.getLegacyCode() != null && s.getLegacyCode().equalsIgnoreCase(target)))
+                    .collect(Collectors.toList());
+        } else if ("parallel".equalsIgnoreCase(scope) && target != null && !target.isBlank()) {
+            try {
+                int grade = Integer.parseInt(target);
+                return studentService.getStudentsByGrade(grade);
+            } catch (NumberFormatException ignored) {}
+        } else if ("student".equalsIgnoreCase(scope) && target != null && !target.isBlank()) {
+            try {
+                Long sid = Long.parseLong(target);
+                Student s = studentService.getStudentById(sid);
+                return s != null ? List.of(s) : Collections.emptyList();
+            } catch (NumberFormatException ignored) {}
+        }
+        return all;
+    }
+
+    private String getScopeTitle(ReportRequest req) {
+        if (req.getReportTitle() != null && !req.getReportTitle().isBlank()) {
+            String codePrefix = (req.getReportCode() != null && !req.getReportCode().isBlank()) ? "[" + req.getReportCode() + "] " : "";
+            return codePrefix + req.getReportTitle();
+        }
+        String scope = req.getScope();
+        String target = req.getTargetId();
+        if ("class".equalsIgnoreCase(scope)) return "Sinf: " + target;
+        if ("parallel".equalsIgnoreCase(scope)) return target + "-sinflar paralleli";
+        if ("event".equalsIgnoreCase(scope) || isEventRequest(req)) {
+            if (target != null && !target.isBlank()) {
+                try {
+                    SchoolEvent ev = eventService.getEventById(Long.parseLong(target));
+                    if (ev != null) return "Tadbir monitoringi: " + ev.getTitle();
+                } catch (Exception ignored) {}
+            }
+            return "Maktab tadbirlari va davomat monitoringi";
+        }
+        if ("student".equalsIgnoreCase(scope)) {
+            if (target != null && !target.isBlank()) {
+                try {
+                    Student s = studentService.getStudentById(Long.parseLong(target));
+                    if (s != null) return "O'quvchi: " + s.getFullName() + " (" + s.getClassCode() + ")";
+                } catch (Exception ignored) {}
+            }
+            return "O'quvchining shaxsiy tahliliy kartasi";
+        }
+        return "Sergeli TIM — Maktab bo'yicha umumiy tahliliy hisobot";
+    }
+
+    // ==========================================
+    // 1. EXCEL (.XLSX) GENERATION (APACHE POI)
+    // ==========================================
+    public byte[] generateExcel(ReportRequest req) throws IOException {
+        try (Workbook wb = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            // Style setup
+            org.apache.poi.ss.usermodel.Font headerFont = wb.createFont();
+            headerFont.setBold(true);
+            headerFont.setColor(IndexedColors.WHITE.getIndex());
+
+            CellStyle headerStyle = wb.createCellStyle();
+            headerStyle.setFont(headerFont);
+            headerStyle.setFillForegroundColor(IndexedColors.ROYAL_BLUE.getIndex());
+            headerStyle.setFillPattern(FillPatternType.SOLID_FOREGROUND);
+            headerStyle.setAlignment(HorizontalAlignment.CENTER);
+            headerStyle.setBorderBottom(BorderStyle.THIN);
+
+            CellStyle titleStyle = wb.createCellStyle();
+            org.apache.poi.ss.usermodel.Font titleFont = wb.createFont();
+            titleFont.setBold(true);
+            titleFont.setFontHeightInPoints((short) 14);
+            titleStyle.setFont(titleFont);
+
+            CellStyle subHeaderStyle = wb.createCellStyle();
+            org.apache.poi.ss.usermodel.Font subFont = wb.createFont();
+            subFont.setBold(true);
+            subFont.setColor(IndexedColors.DARK_BLUE.getIndex());
+            subHeaderStyle.setFont(subFont);
+
+            CellStyle dataStyle = wb.createCellStyle();
+            dataStyle.setBorderBottom(BorderStyle.THIN);
+            dataStyle.setBorderTop(BorderStyle.THIN);
+            dataStyle.setBorderLeft(BorderStyle.THIN);
+            dataStyle.setBorderRight(BorderStyle.THIN);
+
+            // DEDICATED EVENT EXCEL REPORT
+            if (isEventRequest(req)) {
+                String target = req.getTargetId();
+                SchoolEvent ev = null;
+                if (target != null && !target.isBlank()) {
+                    try {
+                        ev = eventService.getEventById(Long.parseLong(target));
+                    } catch (Exception ignored) {}
+                }
+
+                if (ev != null) {
+                    List<EventParticipant> parts = eventService.getParticipants(ev.getId());
+                    long attended = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
+                    long absent = parts.size() - attended;
+                    double rate = parts.isEmpty() ? 0.0 : (attended * 100.0 / parts.size());
+                    List<ClassParticipationStat> classStats = calculateClassStats(parts);
+                    List<String> distinctClasses = classStats.stream().map(ClassParticipationStat::getClassCode).toList();
+                    String[] minister = getResponsibleMinisterForEvent(ev);
+
+                    // Sheet 1: Tadbir va Sinflar tahlili
+                    Sheet sheet1 = wb.createSheet("Tadbir va Sinflar");
+                    int rIdx = 0;
+
+                    Row titleRow = sheet1.createRow(rIdx++);
+                    titleRow.createCell(0).setCellValue("SERGELI TIM — TADBIR BO'YICHA RASMIY TAHLILIY HISOBOT");
+                    titleRow.getCell(0).setCellStyle(titleStyle);
+
+                    sheet1.createRow(rIdx++).createCell(0).setCellValue("Tadbir nomi: " + ev.getTitle());
+                    sheet1.createRow(rIdx++).createCell(0).setCellValue("Yo'nalishi / Turi: " + (ev.getCategory() != null ? ev.getCategory() : "Umumiy") + " | Holati: " + ev.getStatus());
+                    sheet1.createRow(rIdx++).createCell(0).setCellValue("O'tkazilgan sana: " + (ev.getEventDate() != null ? ev.getEventDate() : "-") + " | Joylashuv: " + (ev.getLocation() != null ? ev.getLocation() : "Maktab"));
+                    sheet1.createRow(rIdx++).createCell(0).setCellValue("Mas'ul tashkilotchi: " + minister[0] + " — " + minister[1] + " (tel: " + minister[2] + ")");
+                    if (ev.getDescription() != null && !ev.getDescription().isBlank()) {
+                        sheet1.createRow(rIdx++).createCell(0).setCellValue("Tavsif: " + ev.getDescription());
+                    }
+                    rIdx++; // blank
+
+                    sheet1.createRow(rIdx++).createCell(0).setCellValue(String.format("JAMI KO'RSATKICHLAR: Ro'yxatdagilar: %d nafar | Qatnashganlar: %d nafar (%.1f%%) | Qatnashmaganlar: %d nafar",
+                            parts.size(), attended, rate, absent));
+                    sheet1.createRow(rIdx++).createCell(0).setCellValue("ISHTIROK ETGAN SINFLAR (" + distinctClasses.size() + " ta): " + (distinctClasses.isEmpty() ? "Aniqlanmagan" : String.join(", ", distinctClasses)));
+                    rIdx++; // blank
+
+                    Row shRow = sheet1.createRow(rIdx++);
+                    shRow.createCell(0).setCellValue("ISHTIROK ETGAN SINFLAR KESIMIDA DAVOMAT TAHLILI");
+                    shRow.getCell(0).setCellStyle(subHeaderStyle);
+
+                    String[] classHeaders = {"№", "Sinf kodi", "Ro'yxatdan o'tganlar", "Haqiqatda qatnashganlar", "Qatnashmaganlar", "Davomat ko'rsatkichi (%)"};
+                    Row hRow = sheet1.createRow(rIdx++);
+                    for (int i = 0; i < classHeaders.length; i++) {
+                        Cell c = hRow.createCell(i);
+                        c.setCellValue(classHeaders[i]);
+                        c.setCellStyle(headerStyle);
+                    }
+
+                    int cNum = 1;
+                    for (ClassParticipationStat cs : classStats) {
+                        Row row = sheet1.createRow(rIdx++);
+                        row.createCell(0).setCellValue(cNum++);
+                        row.createCell(1).setCellValue(cs.getClassCode());
+                        row.createCell(2).setCellValue(cs.getRegistered());
+                        row.createCell(3).setCellValue(cs.getAttended());
+                        row.createCell(4).setCellValue(cs.getAbsent());
+                        row.createCell(5).setCellValue(String.format("%.1f%%", cs.getRate()));
+                        for (int i = 0; i < 6; i++) row.getCell(i).setCellStyle(dataStyle);
+                    }
+
+                    // Total summary row
+                    Row totRow = sheet1.createRow(rIdx++);
+                    totRow.createCell(0).setCellValue("JAMI");
+                    totRow.createCell(1).setCellValue(distinctClasses.size() + " ta sinf");
+                    totRow.createCell(2).setCellValue(parts.size());
+                    totRow.createCell(3).setCellValue(attended);
+                    totRow.createCell(4).setCellValue(absent);
+                    totRow.createCell(5).setCellValue(String.format("%.1f%%", rate));
+                    for (int i = 0; i < 6; i++) totRow.getCell(i).setCellStyle(dataStyle);
+
+                    for (int i = 0; i < classHeaders.length; i++) sheet1.autoSizeColumn(i);
+
+                    // Sheet 2: Qatnashuvchilar to'liq reyestri
+                    Sheet sheet2 = wb.createSheet("Qatnashuvchilar reyestri");
+                    int rIdx2 = 0;
+
+                    Row t2 = sheet2.createRow(rIdx2++);
+                    t2.createCell(0).setCellValue("SERGELI TIM — ISHTIROKCHILARNING TO'LIQ REYESTRI (" + ev.getTitle() + ")");
+                    t2.getCell(0).setCellStyle(titleStyle);
+                    rIdx2++;
+
+                    String[] partHeaders = {"№", "O'quvchi (F.I.SH.)", "Sinf", "Roli / Natijasi", "Davomat holati"};
+                    Row hRow2 = sheet2.createRow(rIdx2++);
+                    for (int i = 0; i < partHeaders.length; i++) {
+                        Cell c = hRow2.createCell(i);
+                        c.setCellValue(partHeaders[i]);
+                        c.setCellStyle(headerStyle);
+                    }
+
+                    int pNum = 1;
+                    for (EventParticipant ep : parts) {
+                        Row row = sheet2.createRow(rIdx2++);
+                        row.createCell(0).setCellValue(pNum++);
+                        row.createCell(1).setCellValue(ep.getStudentName() != null ? ep.getStudentName() : "-");
+                        row.createCell(2).setCellValue(ep.getClassCode() != null ? ep.getClassCode() : "-");
+                        row.createCell(3).setCellValue(ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Ishtirokchi");
+                        row.createCell(4).setCellValue("QATNASHDI".equalsIgnoreCase(ep.getAttendance()) ? "Qatnashdi" : "Qatnashmadi");
+                        for (int i = 0; i < 5; i++) row.getCell(i).setCellStyle(dataStyle);
+                    }
+
+                    for (int i = 0; i < partHeaders.length; i++) sheet2.autoSizeColumn(i);
+
+                } else {
+                    List<SchoolEvent> events = eventService.getAllEvents();
+                    Sheet sheet = wb.createSheet("Tadbirlar ro'yxati");
+                    int rIdx = 0;
+
+                    Row titleRow = sheet.createRow(rIdx++);
+                    titleRow.createCell(0).setCellValue("SERGELI TIM — MAKTAB TADBIRLARI VA DAVOMAT REYESTRI");
+                    titleRow.getCell(0).setCellStyle(titleStyle);
+
+                    int totalPart = events.stream().mapToInt(SchoolEvent::getParticipantCount).sum();
+                    sheet.createRow(rIdx++).createCell(0).setCellValue(String.format("Jami tadbirlar soni: %d ta | Barcha tadbirlar bo'yicha jami ishtirokchilar: %d nafar", events.size(), totalPart));
+                    rIdx++; // blank
+
+                    String[] headers = {"№", "Tadbir nomi", "Yo'nalish", "Sana", "Joylashuv", "Holat", "Qatnashuvchilar soni"};
+                    Row hRow = sheet.createRow(rIdx++);
+                    for (int i = 0; i < headers.length; i++) {
+                        Cell c = hRow.createCell(i);
+                        c.setCellValue(headers[i]);
+                        c.setCellStyle(headerStyle);
+                    }
+
+                    int idx = 1;
+                    for (SchoolEvent e : events) {
+                        Row row = sheet.createRow(rIdx++);
+                        row.createCell(0).setCellValue(idx++);
+                        row.createCell(1).setCellValue(e.getTitle());
+                        row.createCell(2).setCellValue(e.getCategory() != null ? e.getCategory() : "-");
+                        row.createCell(3).setCellValue(e.getEventDate() != null ? e.getEventDate() : "-");
+                        row.createCell(4).setCellValue(e.getLocation() != null ? e.getLocation() : "-");
+                        row.createCell(5).setCellValue(e.getStatus() != null ? e.getStatus() : "-");
+                        row.createCell(6).setCellValue(e.getParticipantCount());
+                        for (int c = 0; c < 7; c++) row.getCell(c).setCellStyle(dataStyle);
+                    }
+                    for (int i = 0; i < headers.length; i++) sheet.autoSizeColumn(i);
+                }
+
+                wb.write(out);
+                return out.toByteArray();
+            }
+
+            // STANDARD SCHOOL / CLASS / STUDENT EXCEL REPORT
+            List<Student> students = filterStudents(req);
+            List<Certificate> certs = certificateService.getAllCertificates();
+            List<BsbChsb> bsbList = bsbChsbService.getAll();
+            List<SchoolEvent> events = eventService.getAllEvents();
+
+            // Sheet 1: O'quvchilar va Natijalar
+            if (req.isIncStudentList()) {
+                Sheet sheet = wb.createSheet("O'quvchilar");
+                int rIdx = 0;
+
+                Row titleRow = sheet.createRow(rIdx++);
+                titleRow.createCell(0).setCellValue("SERGELI TIM — " + getScopeTitle(req).toUpperCase());
+                titleRow.getCell(0).setCellStyle(titleStyle);
+
+                Row dateRow = sheet.createRow(rIdx++);
+                dateRow.createCell(0).setCellValue("Sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")));
+
+                rIdx++; // blank line
+
+                List<String> headers = new ArrayList<>(List.of("№", "F.I.SH.", "Sinf", "Eski sinf"));
+                if (req.isIncContacts()) {
+                    headers.add("Telefon");
+                    headers.add("Telegram");
+                }
+                if (req.isIncCertificates()) headers.add("Sertifikatlar soni");
+                headers.add("CHSB (maks 40)");
+                headers.add("Yakuniy ball (maks 100)");
+                if (req.isIncVolunteering()) headers.add("Volontyorlik (soat)");
+                if (req.isIncEvents()) headers.add("Tadbirlar soni");
+
+                Row hRow = sheet.createRow(rIdx++);
+                for (int i = 0; i < headers.size(); i++) {
+                    Cell c = hRow.createCell(i);
+                    c.setCellValue(headers.get(i));
+                    c.setCellStyle(headerStyle);
+                }
+
+                int num = 1;
+                for (Student s : students) {
+                    Row row = sheet.createRow(rIdx++);
+                    int col = 0;
+                    row.createCell(col++).setCellValue(num++);
+                    row.createCell(col++).setCellValue(s.getFullName());
+                    row.createCell(col++).setCellValue(s.getClassCode());
+                    row.createCell(col++).setCellValue(s.getLegacyCode() != null ? s.getLegacyCode() : "");
+
+                    if (req.isIncContacts()) {
+                        row.createCell(col++).setCellValue(s.getPhone() != null ? s.getPhone() : "");
+                        row.createCell(col++).setCellValue(s.getTelegramUsername() != null ? s.getTelegramUsername() : "");
+                    }
+                    if (req.isIncCertificates()) row.createCell(col++).setCellValue(s.getCertCount());
+                    row.createCell(col++).setCellValue(s.getAvgChsb());
+                    row.createCell(col++).setCellValue(s.getAvgFinal());
+                    if (req.isIncVolunteering()) row.createCell(col++).setCellValue(s.getVolunteerHours());
+                    if (req.isIncEvents()) row.createCell(col++).setCellValue(s.getEventsCount());
+
+                    for (int c = 0; c < col; c++) {
+                        row.getCell(c).setCellStyle(dataStyle);
+                    }
+                }
+
+                for (int i = 0; i < headers.size(); i++) {
+                    sheet.autoSizeColumn(i);
+                }
+            }
+
+            // Sheet 2: Sertifikatlar
+            if (req.isIncCertificates()) {
+                Sheet certSheet = wb.createSheet("Sertifikatlar");
+                int rIdx = 0;
+                Row hRow = certSheet.createRow(rIdx++);
+                String[] certHeaders = {"ID", "O'quvchi", "Sinf", "Yo'nalish", "Sertifikat nomi", "Ball / Natija", "Berilgan tashkilot", "Sana", "Holat"};
+                for (int i = 0; i < certHeaders.length; i++) {
+                    Cell c = hRow.createCell(i);
+                    c.setCellValue(certHeaders[i]);
+                    c.setCellStyle(headerStyle);
+                }
+
+                for (Certificate c : certs) {
+                    Row row = certSheet.createRow(rIdx++);
+                    row.createCell(0).setCellValue(c.getId());
+                    row.createCell(1).setCellValue(c.getStudentName());
+                    row.createCell(2).setCellValue(c.getClassCode());
+                    row.createCell(3).setCellValue(c.getCategory());
+                    row.createCell(4).setCellValue(c.getTitle());
+                    row.createCell(5).setCellValue(c.getScore());
+                    row.createCell(6).setCellValue(c.getIssuer());
+                    row.createCell(7).setCellValue(c.getIssueDate());
+                    row.createCell(8).setCellValue(c.isVerified() ? "Tasdiqlangan" : "Kutilmoqda");
+                    for (int j = 0; j < 9; j++) row.getCell(j).setCellStyle(dataStyle);
+                }
+                for (int i = 0; i < certHeaders.length; i++) certSheet.autoSizeColumn(i);
+            }
+
+            // Sheet 3: CHSB va Yakuniy baholar
+            if (req.isIncBsb() || req.isIncChsb()) {
+                Sheet bsbSheet = wb.createSheet("Baholash");
+                int rIdx = 0;
+                Row hRow = bsbSheet.createRow(rIdx++);
+                String[] bsbHeaders = {"ID", "O'quvchi", "Sinf", "Fan", "Chorak", "CHSB (maks 40)", "Yakuniy ball (maks 100)", "Sana"};
+                for (int i = 0; i < bsbHeaders.length; i++) {
+                    Cell c = hRow.createCell(i);
+                    c.setCellValue(bsbHeaders[i]);
+                    c.setCellStyle(headerStyle);
+                }
+                for (BsbChsb b : bsbList) {
+                    Row row = bsbSheet.createRow(rIdx++);
+                    row.createCell(0).setCellValue(b.getId());
+                    row.createCell(1).setCellValue(b.getStudentName());
+                    row.createCell(2).setCellValue(b.getClassCode());
+                    row.createCell(3).setCellValue(b.getSubject());
+                    row.createCell(4).setCellValue(b.getQuarter());
+                    row.createCell(5).setCellValue(b.getChsbScore());
+                    row.createCell(6).setCellValue(b.getFinalScore());
+                    row.createCell(7).setCellValue(b.getRecordedDate());
+                    for (int j = 0; j < 8; j++) row.getCell(j).setCellStyle(dataStyle);
+                }
+                for (int i = 0; i < bsbHeaders.length; i++) bsbSheet.autoSizeColumn(i);
+            }
+
+            // Sheet 4: Tadbirlar
+            if (req.isIncEvents()) {
+                Sheet evSheet = wb.createSheet("Tadbirlar");
+                int rIdx = 0;
+                Row hRow = evSheet.createRow(rIdx++);
+                String[] evHeaders = {"ID", "Tadbir nomi", "Yo'nalish", "Sana", "Joylashuv", "Holat", "Qatnashuvchilar soni"};
+                for (int i = 0; i < evHeaders.length; i++) {
+                    Cell c = hRow.createCell(i);
+                    c.setCellValue(evHeaders[i]);
+                    c.setCellStyle(headerStyle);
+                }
+                for (SchoolEvent ev : events) {
+                    Row row = evSheet.createRow(rIdx++);
+                    row.createCell(0).setCellValue(ev.getId());
+                    row.createCell(1).setCellValue(ev.getTitle());
+                    row.createCell(2).setCellValue(ev.getCategory());
+                    row.createCell(3).setCellValue(ev.getEventDate());
+                    row.createCell(4).setCellValue(ev.getLocation());
+                    row.createCell(5).setCellValue(ev.getStatus());
+                    row.createCell(6).setCellValue(ev.getParticipantCount());
+                    for (int j = 0; j < 7; j++) row.getCell(j).setCellStyle(dataStyle);
+                }
+                for (int i = 0; i < evHeaders.length; i++) evSheet.autoSizeColumn(i);
+            }
+
+            wb.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    // ==========================================
+    // 2. WORD (.DOCX) GENERATION (APACHE POI)
+    // ==========================================
+    public byte[] generateWord(ReportRequest req) throws IOException {
+        try (XWPFDocument doc = new XWPFDocument(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            if (isEventRequest(req)) {
+                return generateEventWord(req, doc, out);
+            }
+
+            List<Student> students = filterStudents(req);
+
+            // Official Header
+            if (req.isIncOfficialHeader()) {
+                XWPFParagraph pHeader = doc.createParagraph();
+                pHeader.setAlignment(ParagraphAlignment.CENTER);
+                XWPFRun r1 = pHeader.createRun();
+                r1.setText("O'ZBEKISTON RESPUBLIKASI MAKTABGACHA VA MAKTAB TA'LIMI VAZIRLIGI");
+                r1.setBold(true);
+                r1.setFontSize(10);
+                r1.addBreak();
+
+                XWPFRun r2 = pHeader.createRun();
+                r2.setText("IXTISOSLASHTIRILGAN TA'LIM MUASSASALARI AGENTLIGI");
+                r2.setBold(true);
+                r2.setFontSize(10);
+                r2.addBreak();
+
+                XWPFRun r3 = pHeader.createRun();
+                r3.setText("SERGELI TUMAN IXTISOSLASHTIRILGAN MAKTABI (SERGELI TIM)");
+                r3.setBold(true);
+                r3.setFontSize(12);
+                r3.setColor("0071E3");
+                r3.addBreak();
+
+                XWPFRun rDiv = pHeader.createRun();
+                rDiv.setText("_________________________________________________________________________");
+                rDiv.addBreak();
+                rDiv.addBreak();
+            }
+
+            // Report Title
+            XWPFParagraph pTitle = doc.createParagraph();
+            pTitle.setAlignment(ParagraphAlignment.CENTER);
+            XWPFRun rt = pTitle.createRun();
+            rt.setText("TAHLILIY HISOBOT");
+            rt.setBold(true);
+            rt.setFontSize(16);
+            rt.addBreak();
+
+            XWPFRun rtSub = pTitle.createRun();
+            rtSub.setText(getScopeTitle(req));
+            rtSub.setBold(true);
+            rtSub.setFontSize(12);
+            rtSub.setColor("555555");
+            rtSub.addBreak();
+
+            XWPFParagraph pMeta = doc.createParagraph();
+            XWPFRun rm = pMeta.createRun();
+            rm.setText("Tuzilgan sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")));
+            rm.setFontSize(10);
+            rm.setItalic(true);
+            rm.addBreak();
+
+            // Summary Section
+            XWPFParagraph pSec1 = doc.createParagraph();
+            XWPFRun rs1 = pSec1.createRun();
+            rs1.setText("1. UMUMIY STATISTIKA VA XULOSA");
+            rs1.setBold(true);
+            rs1.setFontSize(12);
+            rs1.addBreak();
+
+            XWPFParagraph pSumText = doc.createParagraph();
+            XWPFRun rst = pSumText.createRun();
+            rst.setText(String.format("Ushbu hisobot doirasida jami %d nafar o'quvchi tahlil qilindi. ", students.size()));
+            int totalCerts = students.stream().mapToInt(Student::getCertCount).sum();
+            rst.setText(String.format("Mavjud xalqaro va respublika darajasidagi sertifikatlar umumiy soni: %d ta. ", totalCerts));
+            double overallAvgChsb = students.stream().mapToDouble(Student::getAvgChsb).average().orElse(0.0);
+            double overallAvgFinal = students.stream().mapToDouble(Student::getAvgFinal).average().orElse(0.0);
+            rst.setText(String.format("O'rtacha CHSB ko'rsatkichi: %.1f ball (maks 40). O'rtacha yakuniy baho ko'rsatkichi: %.1f ball (maks 100).", overallAvgChsb, overallAvgFinal));
+            rst.addBreak();
+
+            // Students Table
+            if (req.isIncStudentList() && !students.isEmpty()) {
+                XWPFParagraph pSec2 = doc.createParagraph();
+                XWPFRun rs2 = pSec2.createRun();
+                rs2.setText("2. O'QUVCHILAR RO'YXATI VA KO'RSATKICHLARI");
+                rs2.setBold(true);
+                rs2.setFontSize(12);
+                rs2.addBreak();
+
+                XWPFTable table = doc.createTable();
+                XWPFTableRow headerRow = table.getRow(0);
+                headerRow.getCell(0).setText("№");
+                headerRow.addNewTableCell().setText("F.I.SH.");
+                headerRow.addNewTableCell().setText("Sinf");
+                headerRow.addNewTableCell().setText("Sertifikatlar");
+                headerRow.addNewTableCell().setText("CHSB (maks 40)");
+                headerRow.addNewTableCell().setText("Yakuniy ball (maks 100)");
+
+                int num = 1;
+                for (Student s : students) {
+                    XWPFTableRow row = table.createRow();
+                    row.getCell(0).setText(String.valueOf(num++));
+                    row.getCell(1).setText(s.getFullName());
+                    row.getCell(2).setText(s.getClassCode());
+                    row.getCell(3).setText(String.valueOf(s.getCertCount()));
+                    row.getCell(4).setText(String.format("%.1f", s.getAvgChsb()));
+                    row.getCell(5).setText(String.format("%.1f", s.getAvgFinal()));
+                }
+            }
+
+            // Signatures (4 official signatories)
+            XWPFParagraph pSign = doc.createParagraph();
+            pSign.setSpacingBefore(400);
+            XWPFRun rSign = pSign.createRun();
+            rSign.addBreak();
+            rSign.addBreak();
+            rSign.setText("Maktab direktori:                          ___________________ /                 /");
+            rSign.addBreak();
+            rSign.setText("Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /");
+            rSign.addBreak();
+            rSign.setText("Maktab prezidenti:                         ___________________ / A. Jabborov /");
+            rSign.addBreak();
+            rSign.setText("Bosh vazir:                                ___________________ / S. Ruziyeva /");
+
+            doc.write(out);
+            return out.toByteArray();
+        }
+    }
+
+    private byte[] generateEventWord(ReportRequest req, XWPFDocument doc, ByteArrayOutputStream out) throws IOException {
+        String target = req.getTargetId();
+        SchoolEvent ev = null;
+        if (target != null && !target.isBlank()) {
+            try {
+                ev = eventService.getEventById(Long.parseLong(target));
+            } catch (Exception ignored) {}
+        }
+
+        // Official Header
+        if (req.isIncOfficialHeader()) {
+            XWPFParagraph pHeader = doc.createParagraph();
+            pHeader.setAlignment(ParagraphAlignment.CENTER);
+            XWPFRun r1 = pHeader.createRun();
+            r1.setText("O'ZBEKISTON RESPUBLIKASI MAKTABGACHA VA MAKTAB TA'LIMI VAZIRLIGI");
+            r1.setBold(true);
+            r1.setFontSize(10);
+            r1.addBreak();
+
+            XWPFRun r2 = pHeader.createRun();
+            r2.setText("IXTISOSLASHTIRILGAN TA'LIM MUASSASALARI AGENTLIGI");
+            r2.setBold(true);
+            r2.setFontSize(10);
+            r2.addBreak();
+
+            XWPFRun r3 = pHeader.createRun();
+            r3.setText("SERGELI TUMAN IXTISOSLASHTIRILGAN MAKTABI (SERGELI TIM)");
+            r3.setBold(true);
+            r3.setFontSize(12);
+            r3.setColor("0071E3");
+            r3.addBreak();
+
+            XWPFRun rDiv = pHeader.createRun();
+            rDiv.setText("_________________________________________________________________________");
+            rDiv.addBreak();
+            rDiv.addBreak();
+        }
+
+        // Title
+        XWPFParagraph pTitle = doc.createParagraph();
+        pTitle.setAlignment(ParagraphAlignment.CENTER);
+        XWPFRun rt = pTitle.createRun();
+        rt.setText("TAHLILIY HISOBOT");
+        rt.setBold(true);
+        rt.setFontSize(16);
+        rt.addBreak();
+
+        XWPFRun rtSub = pTitle.createRun();
+        rtSub.setText(ev != null ? "Tadbir monitoringi va sinflar qamrovi: " + ev.getTitle() : "Maktab tadbirlari va davomat monitoringi");
+        rtSub.setBold(true);
+        rtSub.setFontSize(12);
+        rtSub.setColor("555555");
+        rtSub.addBreak();
+
+        XWPFParagraph pMeta = doc.createParagraph();
+        XWPFRun rm = pMeta.createRun();
+        rm.setText("Tuzilgan sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")) + (ev != null ? " | Hujjat kodi: TIM-EV-" + ev.getId() : ""));
+        rm.setFontSize(10);
+        rm.setItalic(true);
+        rm.addBreak();
+
+        if (ev != null) {
+            List<EventParticipant> parts = eventService.getParticipants(ev.getId());
+            long attended = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
+            long absent = parts.size() - attended;
+            double attendanceRate = parts.isEmpty() ? 0.0 : (attended * 100.0 / parts.size());
+            List<ClassParticipationStat> classStats = calculateClassStats(parts);
+            List<String> distinctClasses = classStats.stream().map(ClassParticipationStat::getClassCode).toList();
+            String classesSummary = distinctClasses.isEmpty() ? "Aniqlanmagan" : String.join(", ", distinctClasses) + " (jami " + distinctClasses.size() + " ta sinf)";
+            String[] minister = getResponsibleMinisterForEvent(ev);
+
+            // 1. Event Passport
+            XWPFParagraph pSec1 = doc.createParagraph();
+            XWPFRun rs1 = pSec1.createRun();
+            rs1.setText("1. TADBIRNING ASOSIY PASPORTI VA IJROIYA STATISTIKASI");
+            rs1.setBold(true);
+            rs1.setFontSize(12);
+            rs1.addBreak();
+
+            XWPFParagraph pInfo = doc.createParagraph();
+            XWPFRun ri = pInfo.createRun();
+            ri.setText("• Tadbir nomi: " + ev.getTitle());
+            ri.addBreak();
+            ri.setText("• Yo'nalishi / Turi: " + (ev.getCategory() != null ? ev.getCategory() : "Umumiy"));
+            ri.addBreak();
+            ri.setText("• O'tkazilgan sana: " + (ev.getEventDate() != null ? ev.getEventDate() : "Belgilanmagan"));
+            ri.addBreak();
+            ri.setText("• O'tkazilgan joy: " + (ev.getLocation() != null ? ev.getLocation() : "Maktab"));
+            ri.addBreak();
+            ri.setText("• Tadbir holati: " + ev.getStatus());
+            ri.addBreak();
+            ri.setText("• Mas'ul tashkilotchi: " + minister[0] + " — " + minister[1] + " (tel: " + minister[2] + ")");
+            ri.addBreak();
+            if (ev.getDescription() != null && !ev.getDescription().isBlank()) {
+                ri.setText("• Tadbir tavsifi: " + ev.getDescription());
+                ri.addBreak();
+            }
+            ri.setText(String.format("• Jami ro'yxatga olingan o'quvchilar: %d nafar", parts.size()));
+            ri.addBreak();
+            ri.setText(String.format("• Haqiqatda qatnashganlar (davomat): %d nafar (%.1f%%)", attended, attendanceRate));
+            ri.addBreak();
+            ri.setText(String.format("• Qatnashmagan o'quvchilar soni: %d nafar", absent));
+            ri.addBreak();
+            ri.setText("• Ishtirok etgan sinflar soni va ro'yxati: " + classesSummary);
+            ri.addBreak();
+
+            // 2. Class Breakdown Table
+            XWPFParagraph pSecClasses = doc.createParagraph();
+            XWPFRun rsc = pSecClasses.createRun();
+            rsc.setText("2. ISHTIROK ETGAN SINFLAR KESIMIDA TAHLIL VA QAMROV METRIKASI");
+            rsc.setBold(true);
+            rsc.setFontSize(12);
+            rsc.addBreak();
+
+            if (classStats.isEmpty()) {
+                XWPFParagraph pEmptyCls = doc.createParagraph();
+                pEmptyCls.createRun().setText("Sinflar bo'yicha ishtirok ma'lumotlari mavjud emas.");
+            } else {
+                XWPFTable cTable = doc.createTable();
+                XWPFTableRow cHeaderRow = cTable.getRow(0);
+                cHeaderRow.getCell(0).setText("№");
+                cHeaderRow.addNewTableCell().setText("Sinf kodi");
+                cHeaderRow.addNewTableCell().setText("Ro'yxatdagilar");
+                cHeaderRow.addNewTableCell().setText("Qatnashganlar");
+                cHeaderRow.addNewTableCell().setText("Qatnashmaganlar");
+                cHeaderRow.addNewTableCell().setText("Davomat ko'rsatkichi (%)");
+
+                int cIdx = 1;
+                for (ClassParticipationStat cs : classStats) {
+                    XWPFTableRow row = cTable.createRow();
+                    row.getCell(0).setText(String.valueOf(cIdx++));
+                    row.getCell(1).setText(cs.getClassCode());
+                    row.getCell(2).setText(String.valueOf(cs.getRegistered()) + " nafar");
+                    row.getCell(3).setText(String.valueOf(cs.getAttended()) + " nafar");
+                    row.getCell(4).setText(String.valueOf(cs.getAbsent()) + " nafar");
+                    row.getCell(5).setText(String.format("%.1f%%", cs.getRate()));
+                }
+
+                // Summary Row
+                XWPFTableRow totRow = cTable.createRow();
+                totRow.getCell(0).setText("JAMI");
+                totRow.getCell(1).setText(distinctClasses.size() + " ta sinf");
+                totRow.getCell(2).setText(parts.size() + " nafar");
+                totRow.getCell(3).setText(attended + " nafar");
+                totRow.getCell(4).setText(absent + " nafar");
+                totRow.getCell(5).setText(String.format("%.1f%%", attendanceRate));
+            }
+
+            // 3. Participants Table
+            XWPFParagraph pSec2 = doc.createParagraph();
+            XWPFRun rs2 = pSec2.createRun();
+            rs2.setText("3. ISHTIROKCHILARNING TO'LIQ REYESTRI VA DAVOMAT MONITORINGI");
+            rs2.setBold(true);
+            rs2.setFontSize(12);
+            rs2.addBreak();
+
+            if (parts.isEmpty()) {
+                XWPFParagraph pEmpty = doc.createParagraph();
+                pEmpty.createRun().setText("Ushbu tadbir bo'yicha hozircha qatnashuvchilar ro'yxatga olinmagan.");
+            } else {
+                XWPFTable table = doc.createTable();
+                XWPFTableRow headerRow = table.getRow(0);
+                headerRow.getCell(0).setText("№");
+                headerRow.addNewTableCell().setText("O'quvchi (F.I.SH.)");
+                headerRow.addNewTableCell().setText("Sinf");
+                headerRow.addNewTableCell().setText("Roli / Natijasi");
+                headerRow.addNewTableCell().setText("Davomat holati");
+
+                int idx = 1;
+                for (EventParticipant ep : parts) {
+                    XWPFTableRow row = table.createRow();
+                    row.getCell(0).setText(String.valueOf(idx++));
+                    row.getCell(1).setText(ep.getStudentName() != null ? ep.getStudentName() : "-");
+                    row.getCell(2).setText(ep.getClassCode() != null ? ep.getClassCode() : "-");
+                    row.getCell(3).setText(ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Ishtirokchi");
+                    row.getCell(4).setText("QATNASHDI".equalsIgnoreCase(ep.getAttendance()) ? "Qatnashdi" : "Qatnashmadi");
+                }
+            }
+
+            // 4. Executive Conclusion & Recommendations
+            XWPFParagraph pSec4 = doc.createParagraph();
+            XWPFRun rs4 = pSec4.createRun();
+            rs4.setText("4. IJROIYA XULOSA VA TAVSIYALAR");
+            rs4.setBold(true);
+            rs4.setFontSize(12);
+            rs4.addBreak();
+
+            XWPFParagraph pConc = doc.createParagraph();
+            XWPFRun rc = pConc.createRun();
+            rc.setText(String.format("Ushbu tadbirda Sergeli TIM ixtisoslashtirilgan maktabining jami %d ta sinfidan %d nafar o'quvchi jalb etildi. Amaldagi davomat ko'rsatkichi %.1f%% ni tashkil qildi. ",
+                    distinctClasses.size(), parts.size(), attendanceRate));
+            if (attendanceRate >= 80.0) {
+                rc.setText("O'quvchilar va sinflarning faollik darajasi yuqori baholanadi. Tadbirda alohida ajralib turgan sinflar va faol tashkilotchi o'quvchilarni Maktab Prezidenti stipendiyasi yoki faxriy yorliq bilan taqdirlash tavsiya etiladi.");
+            } else {
+                rc.setText(String.format("Ishtirok etmagan %d nafar o'quvchining qatnashmaslik sabablari yuzasidan tegishli sinf rahbarlari hamda Ichki va tashqi ishlar vazirligi tomonidan profilaktik tushuntirish ishlari olib borilishi belgilansin.", absent));
+            }
+            rc.addBreak();
+
+            // 5. Signatures
+            XWPFParagraph pSign = doc.createParagraph();
+            pSign.setSpacingBefore(400);
+            XWPFRun rSign = pSign.createRun();
+            rSign.setText("5. TASDIQLASH VA MAS'UL SHAXSLARNING IMZOLARI");
+            rSign.setBold(true);
+            rSign.setFontSize(12);
+            rSign.addBreak();
+            rSign.addBreak();
+            rSign.setText("Maktab direktori:                          ___________________ /                 /");
+            rSign.addBreak();
+            rSign.setText("Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /");
+            rSign.addBreak();
+            rSign.setText("Maktab prezidenti:                         ___________________ / A. Jabborov /");
+            rSign.addBreak();
+            rSign.setText("Mas'ul vazir (" + minister[0] + "):          ___________________ / " + minister[1] + " /");
+
+        } else {
+            // All Events list
+            List<SchoolEvent> events = eventService.getAllEvents();
+            XWPFParagraph pSec1 = doc.createParagraph();
+            XWPFRun rs1 = pSec1.createRun();
+            rs1.setText("1. MAKTAB TADBIRLARI RO'YXATI VA QAMROVI");
+            rs1.setBold(true);
+            rs1.setFontSize(12);
+            rs1.addBreak();
+
+            XWPFParagraph pSum = doc.createParagraph();
+            int totalPart = events.stream().mapToInt(SchoolEvent::getParticipantCount).sum();
+            pSum.createRun().setText(String.format("Jami tadbirlar soni: %d ta. Barcha tadbirlar bo'yicha umumiy ishtirokchilar soni: %d nafar.", events.size(), totalPart));
+
+            XWPFTable table = doc.createTable();
+            XWPFTableRow headerRow = table.getRow(0);
+            headerRow.getCell(0).setText("№");
+            headerRow.addNewTableCell().setText("Tadbir nomi");
+            headerRow.addNewTableCell().setText("Yo'nalish");
+            headerRow.addNewTableCell().setText("Sana");
+            headerRow.addNewTableCell().setText("Joylashuv");
+            headerRow.addNewTableCell().setText("Holat");
+            headerRow.addNewTableCell().setText("Qatnashuvchilar");
+
+            int idx = 1;
+            for (SchoolEvent e : events) {
+                XWPFTableRow row = table.createRow();
+                row.getCell(0).setText(String.valueOf(idx++));
+                row.getCell(1).setText(e.getTitle());
+                row.getCell(2).setText(e.getCategory() != null ? e.getCategory() : "-");
+                row.getCell(3).setText(e.getEventDate() != null ? e.getEventDate() : "-");
+                row.getCell(4).setText(e.getLocation() != null ? e.getLocation() : "-");
+                row.getCell(5).setText(e.getStatus() != null ? e.getStatus() : "-");
+                row.getCell(6).setText(String.valueOf(e.getParticipantCount()) + " nafar");
+            }
+
+            // Signatures
+            XWPFParagraph pSign = doc.createParagraph();
+            pSign.setSpacingBefore(400);
+            XWPFRun rSign = pSign.createRun();
+            rSign.addBreak();
+            rSign.addBreak();
+            rSign.setText("Maktab direktori:                          ___________________ /                 /");
+            rSign.addBreak();
+            rSign.setText("Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /");
+            rSign.addBreak();
+            rSign.setText("Maktab prezidenti:                         ___________________ / A. Jabborov /");
+            rSign.addBreak();
+            rSign.setText("Bosh vazir:                                ___________________ / S. Ruziyeva /");
+        }
+
+        doc.write(out);
+        return out.toByteArray();
+    }
+
+    // ==========================================
+    // 3. PDF (.PDF) GENERATION (OPENPDF)
+    // ==========================================
+    public byte[] generatePdf(ReportRequest req) throws DocumentException, IOException {
+        if (isEventRequest(req)) {
+            return generateEventPdf(req);
+        }
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            com.lowagie.text.Document document = new com.lowagie.text.Document(PageSize.A4, 36, 36, 40, 40);
+            PdfWriter.getInstance(document, out);
+            document.open();
+
+            com.lowagie.text.Font titleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 14, Color.BLACK);
+            com.lowagie.text.Font subTitleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11, new Color(0, 113, 227));
+            com.lowagie.text.Font normalFont = FontFactory.getFont(FontFactory.HELVETICA, 9, Color.DARK_GRAY);
+            com.lowagie.text.Font boldFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.BLACK);
+            com.lowagie.text.Font headerFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.WHITE);
+
+            // Official Header
+            if (req.isIncOfficialHeader()) {
+                Paragraph pOrg = new Paragraph("SERGELI TUMAN IXTISOSLASHTIRILGAN MAKTABI", subTitleFont);
+                pOrg.setAlignment(Element.ALIGN_CENTER);
+                document.add(pOrg);
+
+                Paragraph pSub = new Paragraph("Maktab ma'muriyati tahliliy monitoring tizimi (sergelitim.uz)", normalFont);
+                pSub.setAlignment(Element.ALIGN_CENTER);
+                document.add(pSub);
+                document.add(new Paragraph(" "));
+            }
+
+            Paragraph title = new Paragraph("TAHLILIY HISOBOT — " + getScopeTitle(req).toUpperCase(), titleFont);
+            title.setAlignment(Element.ALIGN_CENTER);
+            document.add(title);
+
+            Paragraph pDate = new Paragraph("Sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")), normalFont);
+            pDate.setAlignment(Element.ALIGN_RIGHT);
+            document.add(pDate);
+            document.add(new Paragraph(" "));
+
+            List<Student> students = filterStudents(req);
+
+            // Summary Table / Cards
+            PdfPTable sumTable = new PdfPTable(4);
+            sumTable.setWidthPercentage(100);
+            sumTable.setSpacingAfter(15);
+
+            PdfPCell c1 = new PdfPCell(new Phrase("Jami o'quvchilar: " + students.size(), boldFont));
+            PdfPCell c2 = new PdfPCell(new Phrase("Sertifikatlar: " + students.stream().mapToInt(Student::getCertCount).sum(), boldFont));
+            double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).average().orElse(0.0);
+            double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).average().orElse(0.0);
+            PdfPCell c3 = new PdfPCell(new Phrase(String.format("O'rtacha CHSB: %.1f", avgChsb), boldFont));
+            PdfPCell c4 = new PdfPCell(new Phrase(String.format("Yakuniy ball: %.1f", avgFinal), boldFont));
+
+            c1.setPadding(8); c2.setPadding(8); c3.setPadding(8); c4.setPadding(8);
+            c1.setBackgroundColor(new Color(245, 245, 247));
+            c2.setBackgroundColor(new Color(245, 245, 247));
+            c3.setBackgroundColor(new Color(245, 245, 247));
+            c4.setBackgroundColor(new Color(245, 245, 247));
+            sumTable.addCell(c1); sumTable.addCell(c2); sumTable.addCell(c3); sumTable.addCell(c4);
+            document.add(sumTable);
+
+            // Students Table
+            if (req.isIncStudentList()) {
+                PdfPTable table = new PdfPTable(new float[]{1f, 4f, 2f, 2f, 2f, 2.5f});
+                table.setWidthPercentage(100);
+
+                String[] headers = {"№", "F.I.SH.", "Sinf", "Sertifikat", "CHSB (40)", "Yakuniy (100)"};
+                for (String h : headers) {
+                    PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
+                    cell.setBackgroundColor(new Color(0, 113, 227));
+                    cell.setPadding(5);
+                    cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+                    table.addCell(cell);
+                }
+
+                int idx = 1;
+                for (Student s : students) {
+                    table.addCell(new Phrase(String.valueOf(idx++), normalFont));
+                    table.addCell(new Phrase(s.getFullName(), normalFont));
+                    table.addCell(new Phrase(s.getClassCode(), normalFont));
+                    table.addCell(new Phrase(String.valueOf(s.getCertCount()), normalFont));
+                    table.addCell(new Phrase(String.format("%.1f", s.getAvgChsb()), normalFont));
+                    table.addCell(new Phrase(String.format("%.1f", s.getAvgFinal()), normalFont));
+                }
+                document.add(table);
+            }
+
+            document.add(new Paragraph(" "));
+            Paragraph pSign = new Paragraph(
+                    "Maktab direktori:                          ___________________ /                 /\n" +
+                    "Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /\n" +
+                    "Maktab prezidenti:                         ___________________ / A. Jabborov /\n" +
+                    "Bosh vazir:                                ___________________ / S. Ruziyeva /", boldFont);
+            pSign.setSpacingBefore(25);
+            document.add(pSign);
+
+            document.close();
+            return out.toByteArray();
+        }
+    }
+
+    private byte[] generateEventPdf(ReportRequest req) throws DocumentException, IOException {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            com.lowagie.text.Document document = new com.lowagie.text.Document(PageSize.A4, 36, 36, 40, 40);
+            PdfWriter.getInstance(document, out);
+            document.open();
+
+            com.lowagie.text.Font titleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 14, Color.BLACK);
+            com.lowagie.text.Font subTitleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11, new Color(0, 113, 227));
+            com.lowagie.text.Font normalFont = FontFactory.getFont(FontFactory.HELVETICA, 9, Color.DARK_GRAY);
+            com.lowagie.text.Font boldFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.BLACK);
+            com.lowagie.text.Font headerFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.WHITE);
+
+            String target = req.getTargetId();
+            SchoolEvent ev = null;
+            if (target != null && !target.isBlank()) {
+                try {
+                    ev = eventService.getEventById(Long.parseLong(target));
+                } catch (Exception ignored) {}
+            }
+
+            // Official Header
+            if (req.isIncOfficialHeader()) {
+                Paragraph pOrg = new Paragraph("SERGELI TUMAN IXTISOSLASHTIRILGAN MAKTABI", subTitleFont);
+                pOrg.setAlignment(Element.ALIGN_CENTER);
+                document.add(pOrg);
+
+                Paragraph pSub = new Paragraph("Maktab ma'muriyati va Prezidentlik Kengashi monitoring tizimi (sergelitim.uz)", normalFont);
+                pSub.setAlignment(Element.ALIGN_CENTER);
+                document.add(pSub);
+                document.add(new Paragraph(" "));
+            }
+
+            Paragraph title = new Paragraph("TAHLILIY HISOBOT — TADBIR VA DAVOMAT MONITORINGI", titleFont);
+            title.setAlignment(Element.ALIGN_CENTER);
+            document.add(title);
+
+            Paragraph pSubT = new Paragraph(ev != null ? "Tadbir: " + ev.getTitle() : "Barcha maktab tadbirlari umumiy hisoboti", subTitleFont);
+            pSubT.setAlignment(Element.ALIGN_CENTER);
+            document.add(pSubT);
+
+            Paragraph pDate = new Paragraph("Sana: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")), normalFont);
+            pDate.setAlignment(Element.ALIGN_RIGHT);
+            document.add(pDate);
+            document.add(new Paragraph(" "));
+
+            if (ev != null) {
+                List<EventParticipant> parts = eventService.getParticipants(ev.getId());
+                long attended = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
+                long absent = parts.size() - attended;
+                double attendanceRate = parts.isEmpty() ? 0.0 : (attended * 100.0 / parts.size());
+                List<ClassParticipationStat> classStats = calculateClassStats(parts);
+                List<String> distinctClasses = classStats.stream().map(ClassParticipationStat::getClassCode).toList();
+                String[] minister = getResponsibleMinisterForEvent(ev);
+
+                // Top KPI Summary Cards (4 Cards)
+                PdfPTable infoTable = new PdfPTable(4);
+                infoTable.setWidthPercentage(100);
+                infoTable.setSpacingAfter(12);
+
+                PdfPCell c1 = new PdfPCell(new Phrase("Jami o'quvchilar: " + parts.size() + " nafar", boldFont));
+                PdfPCell c2 = new PdfPCell(new Phrase(String.format("Davomat: %d nafar (%.1f%%)", attended, attendanceRate), boldFont));
+                PdfPCell c3 = new PdfPCell(new Phrase("Qatnashmadi: " + absent + " nafar", boldFont));
+                PdfPCell c4 = new PdfPCell(new Phrase("Ishtirok etgan sinflar: " + distinctClasses.size() + " ta sinf", boldFont));
+
+                c1.setPadding(8); c2.setPadding(8); c3.setPadding(8); c4.setPadding(8);
+                c1.setBackgroundColor(new Color(245, 245, 247));
+                c2.setBackgroundColor(new Color(245, 245, 247));
+                c3.setBackgroundColor(new Color(245, 245, 247));
+                c4.setBackgroundColor(new Color(245, 245, 247));
+                infoTable.addCell(c1); infoTable.addCell(c2); infoTable.addCell(c3); infoTable.addCell(c4);
+                document.add(infoTable);
+
+                Paragraph pDetails = new Paragraph(
+                        "O'tkazilgan sana: " + (ev.getEventDate() != null ? ev.getEventDate() : "-") +
+                        " | Joylashuv: " + (ev.getLocation() != null ? ev.getLocation() : "Maktab") +
+                        " | Yo'nalish: " + (ev.getCategory() != null ? ev.getCategory() : "Umumiy") + "\\n" +
+                        "Qamrab olingan sinflar ro'yxati: " + (distinctClasses.isEmpty() ? "Aniqlanmagan" : String.join(", ", distinctClasses)) + "\\n" +
+                        "Mas'ul tashkilotchi: " + minister[0] + " — " + minister[1] + " (tel: " + minister[2] + ")", normalFont);
+                pDetails.setSpacingAfter(10);
+                document.add(pDetails);
+
+                // Table 1: Classes breakdown
+                Paragraph pTbl1Head = new Paragraph("1. Ishtirok etgan sinflar kesimida davomat taqsimoti", boldFont);
+                pTbl1Head.setSpacingAfter(6);
+                document.add(pTbl1Head);
+
+                if (!classStats.isEmpty()) {
+                    PdfPTable classTable = new PdfPTable(new float[]{1f, 3f, 2.5f, 2.5f, 2.5f, 2.5f});
+                    classTable.setWidthPercentage(100);
+                    classTable.setSpacingAfter(14);
+
+                    String[] cHeaders = {"№", "Sinf", "Ro'yxatdagilar", "Qatnashdi", "Kelmadi", "Davomat (%)"};
+                    for (String h : cHeaders) {
+                        PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
+                        cell.setBackgroundColor(new Color(0, 113, 227));
+                        cell.setPadding(5);
+                        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+                        classTable.addCell(cell);
+                    }
+
+                    int cIdx = 1;
+                    for (ClassParticipationStat cs : classStats) {
+                        classTable.addCell(new Phrase(String.valueOf(cIdx++), normalFont));
+                        classTable.addCell(new Phrase(cs.getClassCode(), boldFont));
+                        classTable.addCell(new Phrase(String.valueOf(cs.getRegistered()) + " nafar", normalFont));
+                        classTable.addCell(new Phrase(String.valueOf(cs.getAttended()) + " nafar", normalFont));
+                        classTable.addCell(new Phrase(String.valueOf(cs.getAbsent()) + " nafar", normalFont));
+                        classTable.addCell(new Phrase(String.format("%.1f%%", cs.getRate()), boldFont));
+                    }
+
+                    // Total row
+                    PdfPCell t0 = new PdfPCell(new Phrase("JAMI", boldFont));
+                    PdfPCell t1 = new PdfPCell(new Phrase(distinctClasses.size() + " ta sinf", boldFont));
+                    PdfPCell t2 = new PdfPCell(new Phrase(parts.size() + " nafar", boldFont));
+                    PdfPCell t3 = new PdfPCell(new Phrase(attended + " nafar", boldFont));
+                    PdfPCell t4 = new PdfPCell(new Phrase(absent + " nafar", boldFont));
+                    PdfPCell t5 = new PdfPCell(new Phrase(String.format("%.1f%%", attendanceRate), boldFont));
+                    for (PdfPCell tc : List.of(t0, t1, t2, t3, t4, t5)) {
+                        tc.setBackgroundColor(new Color(240, 240, 244));
+                        tc.setPadding(5);
+                        classTable.addCell(tc);
+                    }
+                    document.add(classTable);
+                }
+
+                // Table 2: Participants list
+                Paragraph pTbl2Head = new Paragraph("2. Ishtirokchilarning to'liq reyestri", boldFont);
+                pTbl2Head.setSpacingAfter(6);
+                document.add(pTbl2Head);
+
+                if (!parts.isEmpty()) {
+                    PdfPTable table = new PdfPTable(new float[]{1f, 4f, 2f, 3f, 2f});
+                    table.setWidthPercentage(100);
+
+                    String[] headers = {"№", "O'quvchi (F.I.SH.)", "Sinf", "Roli / Natijasi", "Davomati"};
+                    for (String h : headers) {
+                        PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
+                        cell.setBackgroundColor(new Color(0, 113, 227));
+                        cell.setPadding(5);
+                        cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+                        table.addCell(cell);
+                    }
+
+                    int idx = 1;
+                    for (EventParticipant ep : parts) {
+                        table.addCell(new Phrase(String.valueOf(idx++), normalFont));
+                        table.addCell(new Phrase(ep.getStudentName() != null ? ep.getStudentName() : "-", normalFont));
+                        table.addCell(new Phrase(ep.getClassCode() != null ? ep.getClassCode() : "-", normalFont));
+                        table.addCell(new Phrase(ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Ishtirokchi", normalFont));
+                        table.addCell(new Phrase("QATNASHDI".equalsIgnoreCase(ep.getAttendance()) ? "Qatnashdi" : "Qatnashmadi", normalFont));
+                    }
+                    document.add(table);
+                }
+
+                document.add(new Paragraph(" "));
+                Paragraph pSign = new Paragraph(
+                        "Maktab direktori:                          ___________________ /                 /\n" +
+                        "Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /\n" +
+                        "Maktab prezidenti:                         ___________________ / A. Jabborov /\n" +
+                        "Mas'ul vazir (" + minister[0] + "):          ___________________ / " + minister[1] + " /", boldFont);
+                pSign.setSpacingBefore(25);
+                document.add(pSign);
+
+            } else {
+                List<SchoolEvent> events = eventService.getAllEvents();
+                PdfPTable table = new PdfPTable(new float[]{1f, 4f, 2f, 2f, 2f, 2f});
+                table.setWidthPercentage(100);
+
+                String[] headers = {"№", "Tadbir nomi", "Yo'nalish", "Sana", "Joylashuv", "Qatnashuvchilar"};
+                for (String h : headers) {
+                    PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
+                    cell.setBackgroundColor(new Color(0, 113, 227));
+                    cell.setPadding(5);
+                    cell.setHorizontalAlignment(Element.ALIGN_CENTER);
+                    table.addCell(cell);
+                }
+
+                int idx = 1;
+                for (SchoolEvent e : events) {
+                    table.addCell(new Phrase(String.valueOf(idx++), normalFont));
+                    table.addCell(new Phrase(e.getTitle(), normalFont));
+                    table.addCell(new Phrase(e.getCategory() != null ? e.getCategory() : "-", normalFont));
+                    table.addCell(new Phrase(e.getEventDate() != null ? e.getEventDate() : "-", normalFont));
+                    table.addCell(new Phrase(e.getLocation() != null ? e.getLocation() : "-", normalFont));
+                    table.addCell(new Phrase(String.valueOf(e.getParticipantCount()) + " nafar", normalFont));
+                }
+                document.add(table);
+
+                document.add(new Paragraph(" "));
+                Paragraph pSign = new Paragraph(
+                        "Maktab direktori:                          ___________________ /                 /\n" +
+                        "Maktab bosh tahlilchisi (Analitik):         ___________________ / J. To'xtayev /\n" +
+                        "Maktab prezidenti:                         ___________________ / A. Jabborov /\n" +
+                        "Bosh vazir:                                ___________________ / S. Ruziyeva /", boldFont);
+                pSign.setSpacingBefore(25);
+                document.add(pSign);
+            }
+
+            document.close();
+            return out.toByteArray();
+        }
+    }
+
+    // ==========================================
+    // 4. CSV (.CSV) GENERATION (COMMONS CSV)
+    // ==========================================
+    public byte[] generateCsv(ReportRequest req) throws IOException {
+        if (isEventRequest(req)) {
+            return generateEventCsv(req);
+        }
+
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream();
+             OutputStreamWriter writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
+             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+
+            out.write(0xEF);
+            out.write(0xBB);
+            out.write(0xBF);
+
+            List<Student> students = filterStudents(req);
+            printer.printRecord("ID", "F.I.SH.", "Sinf", "Eski_Sinf", "Jinsi", "Tugilgan_Sana",
+                                "Telefon", "Telegram", "Sertifikatlar_Soni", "Ortacha_CHSB", "Ortacha_Yakuniy_Ball", "Volontyorlik_Soati", "Tadbirlar_Soni");
+
+            for (Student s : students) {
+                printer.printRecord(
+                        s.getId(),
+                        s.getFullName(),
+                        s.getClassCode(),
+                        s.getLegacyCode(),
+                        s.getGender(),
+                        s.getBirthDate(),
+                        s.getPhone(),
+                        s.getTelegramUsername(),
+                        s.getCertCount(),
+                        s.getAvgChsb(),
+                        s.getAvgFinal(),
+                        s.getVolunteerHours(),
+                        s.getEventsCount()
+                );
+            }
+            printer.flush();
+            return out.toByteArray();
+        }
+    }
+
+    private byte[] generateEventCsv(ReportRequest req) throws IOException {
+        try (ByteArrayOutputStream out = new ByteArrayOutputStream();
+             OutputStreamWriter writer = new OutputStreamWriter(out, StandardCharsets.UTF_8);
+             CSVPrinter printer = new CSVPrinter(writer, CSVFormat.DEFAULT)) {
+
+            out.write(0xEF);
+            out.write(0xBB);
+            out.write(0xBF);
+
+            String target = req.getTargetId();
+            SchoolEvent ev = null;
+            if (target != null && !target.isBlank()) {
+                try {
+                    ev = eventService.getEventById(Long.parseLong(target));
+                } catch (Exception ignored) {}
+            }
+
+            if (ev != null) {
+                List<EventParticipant> parts = eventService.getParticipants(ev.getId());
+                List<ClassParticipationStat> classStats = calculateClassStats(parts);
+                List<String> distinctClasses = classStats.stream().map(ClassParticipationStat::getClassCode).toList();
+                String classesStr = String.join("; ", distinctClasses);
+                String[] minister = getResponsibleMinisterForEvent(ev);
+
+                printer.printRecord("Tadbir_ID", "Tadbir_Nomi", "Oquvchi_FISH", "Sinf", "Roli_Yoki_Natijasi", "Davomati", "Tadbir_Sanasi", "Tadbir_Turi", "Joylashuv", "Masul_Vazirlik", "Masul_Shaxs", "Qatnashgan_Sinflar_Soni", "Sinflar_Royxati");
+                for (EventParticipant ep : parts) {
+                    printer.printRecord(
+                            ev.getId(),
+                            ev.getTitle(),
+                            ep.getStudentName(),
+                            ep.getClassCode(),
+                            ep.getRoleOrResult(),
+                            ep.getAttendance(),
+                            ev.getEventDate(),
+                            ev.getCategory(),
+                            ev.getLocation(),
+                            minister[0],
+                            minister[1],
+                            distinctClasses.size(),
+                            classesStr
+                    );
+                }
+            } else {
+                List<SchoolEvent> events = eventService.getAllEvents();
+                printer.printRecord("ID", "Tadbir_Nomi", "Yonalishi", "Sanasi", "Joylashuvi", "Holati", "Qatnashuvchilar_Soni", "Tavsif");
+                for (SchoolEvent e : events) {
+                    printer.printRecord(
+                            e.getId(),
+                            e.getTitle(),
+                            e.getCategory(),
+                            e.getEventDate(),
+                            e.getLocation(),
+                            e.getStatus(),
+                            e.getParticipantCount(),
+                            e.getDescription()
+                    );
+                }
+            }
+            printer.flush();
+            return out.toByteArray();
+        }
+    }
+
+    // ==========================================
+    // 5. JSON (.JSON) GENERATION (JACKSON)
+    // ==========================================
+    public byte[] generateJson(ReportRequest req) throws IOException {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("school", "Sergeli tuman ixtisoslashtirilgan maktabi (Sergeli TIM)");
+        data.put("portal", "sergelitim.uz");
+        data.put("generatedAt", LocalDateTime.now().toString());
+        data.put("scope", req.getScope());
+        data.put("targetId", req.getTargetId());
+
+        if (isEventRequest(req)) {
+            String target = req.getTargetId();
+            SchoolEvent ev = null;
+            if (target != null && !target.isBlank()) {
+                try {
+                    ev = eventService.getEventById(Long.parseLong(target));
+                } catch (Exception ignored) {}
+            }
+
+            if (ev != null) {
+                List<EventParticipant> parts = eventService.getParticipants(ev.getId());
+                long attended = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
+                long absent = parts.size() - attended;
+                double rate = parts.isEmpty() ? 0.0 : Math.round((attended * 1000.0) / parts.size()) / 10.0;
+                List<ClassParticipationStat> classStats = calculateClassStats(parts);
+                List<String> distinctClasses = classStats.stream().map(ClassParticipationStat::getClassCode).toList();
+                String[] minister = getResponsibleMinisterForEvent(ev);
+
+                data.put("event", ev);
+
+                Map<String, Object> metrics = new LinkedHashMap<>();
+                metrics.put("totalRegistered", parts.size());
+                metrics.put("attendedCount", attended);
+                metrics.put("absentCount", absent);
+                metrics.put("attendanceRate", rate);
+                metrics.put("participatingClassesCount", distinctClasses.size());
+                metrics.put("participatingClasses", distinctClasses);
+                metrics.put("classBreakdown", classStats);
+                data.put("metrics", metrics);
+
+                Map<String, Object> respMinister = new LinkedHashMap<>();
+                respMinister.put("ministryTitle", minister[0]);
+                respMinister.put("fullName", minister[1]);
+                respMinister.put("phone", minister[2]);
+                data.put("responsibleMinister", respMinister);
+
+                data.put("participants", parts);
+                return objectMapper.writeValueAsBytes(data);
+            } else {
+                data.put("events", eventService.getAllEvents());
+                return objectMapper.writeValueAsBytes(data);
+            }
+        }
+
+        List<Student> students = filterStudents(req);
+        data.put("studentsCount", students.size());
+        data.put("students", students);
+
+        if (req.isIncCertificates()) {
+            data.put("certificates", certificateService.getAllCertificates());
+        }
+        if (req.isIncBsb() || req.isIncChsb()) {
+            data.put("assessments", bsbChsbService.getAll());
+        }
+        if (req.isIncEvents()) {
+            data.put("events", eventService.getAllEvents());
+        }
+
+        return objectMapper.writeValueAsBytes(data);
+    }
+}

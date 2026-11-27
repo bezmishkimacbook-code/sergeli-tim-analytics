@@ -1,0 +1,2025 @@
+// Sergeli TIM Analytics Frontend Logic
+let currentTab = 'overview';
+let selectedReportFormat = 'xlsx';
+let certChartInstance = null;
+let bsbChartInstance = null;
+
+let state = {
+  classes: [],
+  students: [],
+  certificates: [],
+  bsbList: [],
+  events: [],
+  summary: null,
+  roles: [],
+  currentRole: null,
+  systemUsers: [],
+  cabinet: [],
+  reportCatalog: [],
+  catalogFilter: 'ALL',
+  catalogSearch: ''
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  initTheme();
+  initTabs();
+  fetchAllData();
+});
+
+// ================= THEME =================
+const SUN_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>`;
+const MOON_ICON = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg>`;
+
+function updateThemeIcon(isDark) {
+  const btn = document.getElementById('themeToggle');
+  if (btn) {
+    btn.innerHTML = isDark ? SUN_ICON : MOON_ICON;
+  }
+}
+
+function initTheme() {
+  const saved = localStorage.getItem('theme') || localStorage.getItem('sergeli_theme') || 'light';
+  const isDark = saved === 'dark';
+  if (isDark) {
+    document.documentElement.setAttribute('data-theme', 'dark');
+  } else {
+    document.documentElement.removeAttribute('data-theme');
+  }
+  updateThemeIcon(isDark);
+
+  const toggleBtn = document.getElementById('themeToggle');
+  if (toggleBtn) {
+    toggleBtn.addEventListener('click', () => {
+      const currentlyDark = document.documentElement.getAttribute('data-theme') === 'dark';
+      const nextDark = !currentlyDark;
+      if (nextDark) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+        localStorage.setItem('theme', 'dark');
+        localStorage.setItem('sergeli_theme', 'dark');
+      } else {
+        document.documentElement.removeAttribute('data-theme');
+        localStorage.setItem('theme', 'light');
+        localStorage.setItem('sergeli_theme', 'light');
+      }
+      updateThemeIcon(nextDark);
+      renderCharts();
+    });
+  }
+}
+
+// ================= TABS =================
+function initTabs() {
+  const pills = document.querySelectorAll('.tb-pills .pill-btn');
+  pills.forEach(btn => {
+    btn.addEventListener('click', () => {
+      switchTab(btn.dataset.tab);
+    });
+  });
+
+  const repBtn = document.getElementById('btnOpenReportModal');
+  if (repBtn) {
+    repBtn.addEventListener('click', () => {
+      openReportModal('school', '');
+    });
+  }
+
+  // Filter listeners
+  const stSearch = document.getElementById('studentSearchInput');
+  if (stSearch) stSearch.addEventListener('input', renderStudentsTable);
+  const stClass = document.getElementById('studentClassFilter');
+  if (stClass) stClass.addEventListener('change', renderStudentsTable);
+  const stGrade = document.getElementById('studentGradeFilter');
+  if (stGrade) stGrade.addEventListener('change', renderStudentsTable);
+
+  const certCat = document.getElementById('certCategoryFilter');
+  if (certCat) certCat.addEventListener('change', renderCertsTable);
+  const certSearch = document.getElementById('certSearchInput');
+  if (certSearch) certSearch.addEventListener('input', renderCertsTable);
+
+  const bsbSubj = document.getElementById('bsbSubjectFilter');
+  if (bsbSubj) bsbSubj.addEventListener('change', renderBsbTable);
+  const bsbQuarter = document.getElementById('bsbQuarterFilter');
+  if (bsbQuarter) bsbQuarter.addEventListener('change', renderBsbTable);
+}
+
+function switchTab(tabId) {
+  currentTab = tabId;
+  document.querySelectorAll('.tb-pills .pill-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tabId);
+  });
+  document.querySelectorAll('.tab-pane').forEach(p => {
+    p.style.display = p.id === `tab-${tabId}` ? 'block' : 'none';
+  });
+
+  if (tabId === 'overview') renderCharts();
+  if (tabId === 'leaderboard') renderLeaderboard();
+  if (tabId === 'cabinet') renderCabinetGrid();
+  if (tabId === 'catalog') renderReportCatalog();
+  if (tabId === 'roles') {
+    renderRolesMatrix();
+    renderSystemUsersTable();
+  }
+}
+
+// ================= FETCH ALL DATA =================
+async function fetchAllData() {
+  try {
+    const [clsRes, stRes, certRes, bsbRes, evRes, sumRes, rolesRes, curRoleRes, usersRes, cabRes, catRes] = await Promise.all([
+      fetch('/api/classes').then(r => r.json()),
+      fetch('/api/students').then(r => r.json()),
+      fetch('/api/certificates').then(r => r.json()),
+      fetch('/api/bsb').then(r => r.json()),
+      fetch('/api/events').then(r => r.json()),
+      fetch('/api/analytics/summary').then(r => r.json()),
+      fetch('/api/roles').then(r => r.json()).catch(() => []),
+      fetch('/api/roles/current').then(r => r.json()).catch(() => null),
+      fetch('/api/roles/users').then(r => r.json()).catch(() => []),
+      fetch('/api/council/cabinet').then(r => r.json()).catch(() => []),
+      fetch('/api/reports/catalog').then(r => r.json()).catch(() => [])
+    ]);
+
+    state.classes = clsRes || [];
+    state.students = stRes || [];
+    state.certificates = certRes || [];
+    state.bsbList = bsbRes || [];
+    state.events = evRes || [];
+    state.summary = sumRes || {};
+    state.roles = rolesRes || [];
+    state.currentRole = curRoleRes || (rolesRes && rolesRes[0]) || null;
+    state.systemUsers = usersRes || [];
+    state.cabinet = cabRes || [];
+    state.reportCatalog = catRes || [];
+
+    updateKpis();
+    renderCharts();
+    renderTopStudentsPreview();
+    renderClassesTable();
+    renderStudentsTable();
+    renderCertsTable();
+    renderBsbTable();
+    renderEventsTable();
+    renderLeaderboard();
+    renderRoleSelector();
+    renderRolesMatrix();
+    renderSystemUsersTable();
+    renderCabinetGrid();
+    renderReportCatalog();
+    applyRolePermissions();
+    populateSelects();
+  } catch (err) {
+    console.error('Data fetch error:', err);
+    showToast('⚠️ Ma\'lumotlarni yuklashda xatolik yuz berdi');
+  }
+}
+
+// ================= POPULATE SELECTS =================
+function populateSelects() {
+  // Student class filter & edit student class
+  const classFilter = document.getElementById('studentClassFilter');
+  const editClassSel = document.getElementById('editStudentClassSelect');
+  classFilter.innerHTML = '<option value="">Barcha sinflar</option>';
+  editClassSel.innerHTML = '';
+
+  state.classes.forEach(c => {
+    const opt = `<option value="${c.id}">${c.code} (${c.legacyCode})</option>`;
+    classFilter.insertAdjacentHTML('beforeend', opt);
+    editClassSel.insertAdjacentHTML('beforeend', opt);
+  });
+
+  // Students select for certs and BSB
+  const certStSel = document.getElementById('certStudentSelect');
+  const bsbStSel = document.getElementById('bsbStudentSelect');
+  const evPartSel = document.getElementById('addParticipantStudentSelect');
+  certStSel.innerHTML = '';
+  bsbStSel.innerHTML = '';
+  if (evPartSel) evPartSel.innerHTML = '';
+
+  state.students.forEach(s => {
+    const opt = `<option value="${s.id}">${s.fullName} (${s.classCode})</option>`;
+    certStSel.insertAdjacentHTML('beforeend', opt);
+    bsbStSel.insertAdjacentHTML('beforeend', opt);
+    if (evPartSel) evPartSel.insertAdjacentHTML('beforeend', opt);
+  });
+}
+
+// ================= OVERVIEW & CHARTS =================
+function updateKpis() {
+  const s = state.summary || {};
+  document.getElementById('kpiTotalStudents').textContent = s.totalStudents || state.students.length;
+  document.getElementById('kpiTotalClasses').textContent = s.totalClasses || state.classes.length;
+  document.getElementById('kpiTotalCerts').textContent = s.totalCertificates || state.certificates.length;
+  const kpiFinal = document.getElementById('kpiAvgFinal');
+  if (kpiFinal) kpiFinal.textContent = (s.avgFinal || s.avgBsb || 0).toFixed(1);
+  const kpiChsb = document.getElementById('kpiAvgChsb');
+  if (kpiChsb) kpiChsb.textContent = (s.avgChsb || 0).toFixed(1);
+  document.getElementById('kpiTotalEvents').textContent = s.totalEvents || state.events.length;
+}
+
+function renderCharts() {
+  const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+  const textColor = isDark ? '#8e8e93' : '#6e6e73';
+  const gridColor = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
+
+  // Chart 1: Certificates category
+  const box1 = document.getElementById('certCategoryBox');
+  if (box1) {
+    if (state.certificates.length === 0) {
+      if (certChartInstance) { certChartInstance.destroy(); certChartInstance = null; }
+      box1.innerHTML = `
+        <div style="height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--muted); text-align:center; padding:20px;">
+          <b style="color:var(--ink); font-size:14px;">Hozircha sertifikatlar mavjud emas</b>
+          <p style="font-size:12.5px; margin-top:4px; max-width:320px;">Telegram bot (@Sergeli_TIM_Analitika_bot) yoki «Sertifikat qo'shish» tugmasi orqali kiritilganda bu yerda aks etadi</p>
+        </div>`;
+    } else {
+      box1.innerHTML = '<canvas id="certCategoryChart" style="display:block; width:100%; height:260px; max-height:260px;"></canvas>';
+      const ctx1 = document.getElementById('certCategoryChart');
+      const catStats = (state.summary && state.summary.categoryStats) || {};
+      const catLabels = Object.keys(catStats);
+      const catValues = catLabels.map(l => catStats[l] || 0);
+
+      certChartInstance = new Chart(ctx1, {
+        type: 'doughnut',
+        data: {
+          labels: catLabels,
+          datasets: [{
+            data: catValues,
+            backgroundColor: ['#0071e3', '#30d158', '#ff9f0a', '#bf5af2', '#ff453a', '#5e5ce6'],
+            borderWidth: 2,
+            borderColor: isDark ? '#141416' : '#ffffff'
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          resizeDelay: 200,
+          plugins: {
+            legend: {
+              position: 'right',
+              labels: { color: textColor, font: { family: '-apple-system, Inter, sans-serif' } }
+            }
+          }
+        }
+      });
+    }
+  }
+
+  // Chart 2: Grade averages
+  const box2 = document.getElementById('gradeBsbBox');
+  if (box2) {
+    if (state.students.length === 0) {
+      if (bsbChartInstance) { bsbChartInstance.destroy(); bsbChartInstance = null; }
+      box2.innerHTML = `
+        <div style="height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; color:var(--muted); text-align:center; padding:20px;">
+          <b style="color:var(--ink); font-size:14px;">Baholash monitoringi bo'sh</b>
+          <p style="font-size:12.5px; margin-top:4px; max-width:320px;">O'quvchilar qo'shilib, CHSB va Yakuniy baholar kiritilgach parallellar dinamikasi ko'rinadi</p>
+        </div>`;
+    } else {
+      box2.innerHTML = '<canvas id="gradeBsbChart" style="display:block; width:100%; height:260px; max-height:260px;"></canvas>';
+      const ctx2 = document.getElementById('gradeBsbChart');
+      const grades = [5, 6, 7, 8, 9, 10, 11];
+      const chsbAvgs = [];
+      const finalAvgs = [];
+
+      grades.forEach(g => {
+        const sts = state.students.filter(s => s.classCode && s.classCode.startsWith(g + '-'));
+        const chsb = sts.length ? sts.reduce((acc, s) => acc + (s.avgChsb || 0), 0) / sts.length : 0;
+        const fn = sts.length ? sts.reduce((acc, s) => acc + (s.avgFinal || s.avgBsb || 0), 0) / sts.length : 0;
+        chsbAvgs.push(Math.round(chsb * 10) / 10);
+        finalAvgs.push(Math.round(fn * 10) / 10);
+      });
+
+      bsbChartInstance = new Chart(ctx2, {
+        type: 'bar',
+        data: {
+          labels: grades.map(g => `${g}-sinflar`),
+          datasets: [
+            {
+              label: 'CHSB (maks 40)',
+              data: chsbAvgs,
+              backgroundColor: '#0071e3',
+              borderRadius: 6
+            },
+            {
+              label: 'Yakuniy ball (maks 100)',
+              data: finalAvgs,
+              backgroundColor: '#30d158',
+              borderRadius: 6
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          resizeDelay: 200,
+          scales: {
+            y: {
+              beginAtZero: true,
+              max: 100,
+              grid: { color: gridColor },
+              ticks: { color: textColor }
+            },
+            x: {
+              grid: { display: false },
+              ticks: { color: textColor }
+            }
+          },
+          plugins: {
+            legend: {
+              labels: { color: textColor, font: { family: '-apple-system, Inter, sans-serif' } }
+            }
+          }
+        }
+      });
+    }
+  }
+}
+
+function renderTopStudentsPreview() {
+  const tbody = document.getElementById('topStudentsPreviewTable');
+  if (!tbody) return;
+
+  const sorted = [...state.students].sort((a, b) => b.certCount - a.certCount || (b.avgFinal || 0) - (a.avgFinal || 0)).slice(0, 5);
+  if (sorted.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha o\'quvchilar ro\'yxatga olinmagan. Telegram bot (<b>@Sergeli_TIM_Analitika_bot</b>) orqali yoki «O\'quvchilar» bo\'limidan yangi o\'quvchi qo\'shishingiz mumkin.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = sorted.map((s, idx) => `
+    <tr>
+      <td><b>#${idx + 1}</b></td>
+      <td>
+        <div class="student-col">
+          <img src="${s.photoUrl || '/logo.webp'}" class="avatar">
+          <span><b>${escapeHtml(s.fullName)}</b></span>
+        </div>
+      </td>
+      <td><span class="tag tag-blue">${escapeHtml(s.classCode)} (${escapeHtml(s.legacyCode || '')})</span></td>
+      <td><span class="tag tag-green">${s.certCount} ta</span></td>
+      <td><b>${(s.avgFinal || s.avgBsb || 0).toFixed(1)} ball</b></td>
+      <td>
+        <button class="btn small" onclick="openStudentDetail(${s.id})">Profil</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+// ================= CLASSES TABLE & MANAGEMENT =================
+function renderClassesTable() {
+  const tbody = document.getElementById('classesTableBody');
+  if (!tbody) return;
+
+  if (state.classes.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:32px; color:var(--muted);">Hozircha sinflar kiritilmagan. «Yangi sinf qo\'shish» tugmasi orqali qo\'shing.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = state.classes.map(c => `
+    <tr>
+      <td><b>${c.grade}-sinf</b></td>
+      <td><span class="tag tag-blue">${escapeHtml(c.code)}</span></td>
+      <td><b>${escapeHtml(c.legacyCode)}</b></td>
+      <td><span class="tag ${c.streamType === 'TABIY' ? 'tag-purple' : 'tag-orange'}">${c.streamType === 'TABIY' ? 'Tabiiy fan' : 'Aniq fan'}</span></td>
+      <td><b>${c.studentCount}</b> nafar</td>
+      <td>
+        <span style="color:var(--muted);">${escapeHtml(c.starastaContact || 'Mavjud emas')}</span>
+      </td>
+      <td>
+        <div style="display:flex; gap:6px;">
+          <button class="btn small" onclick="openClassModal(${c.id})">Tahrirlash</button>
+          <button class="btn small" onclick="openReportModal('class', '${c.code}')">Hisobot</button>
+          <button class="btn small danger" onclick="deleteClass(${c.id})">O'chirish</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openClassModal(classId = null) {
+  document.getElementById('editClassId').value = classId || '';
+  if (classId) {
+    document.getElementById('classModalTitle').textContent = 'Sinfni tahrirlash';
+    const c = state.classes.find(item => item.id === classId);
+    if (c) {
+      document.getElementById('editClassCode').value = c.code || '';
+      document.getElementById('editClassLegacyCode').value = c.legacyCode || '';
+      document.getElementById('editClassGrade').value = String(c.grade || 9);
+      document.getElementById('editClassStream').value = c.streamType || 'ANIQ';
+      document.getElementById('editClassStarasta').value = c.starastaContact || '';
+    }
+  } else {
+    document.getElementById('classModalTitle').textContent = 'Yangi sinf qo\'shish';
+    document.getElementById('editClassCode').value = '';
+    document.getElementById('editClassLegacyCode').value = '';
+    document.getElementById('editClassGrade').value = '9';
+    document.getElementById('editClassStream').value = 'ANIQ';
+    document.getElementById('editClassStarasta').value = '';
+  }
+  openModal('classModal');
+}
+
+async function saveClassFromModal() {
+  const id = document.getElementById('editClassId').value;
+  const code = document.getElementById('editClassCode').value.trim();
+  const legacyCode = document.getElementById('editClassLegacyCode').value.trim();
+  const grade = Number(document.getElementById('editClassGrade').value);
+  const streamType = document.getElementById('editClassStream').value;
+  const starastaContact = document.getElementById('editClassStarasta').value.trim();
+
+  if (!code || !legacyCode) {
+    showToast('⚠️ Iltimos, sinf kodini to\'liq kiriting');
+    return;
+  }
+
+  const payload = {
+    id: id ? Number(id) : null,
+    code,
+    legacyCode,
+    grade,
+    streamType,
+    starastaContact
+  };
+
+  try {
+    const res = await fetch('/api/classes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      closeModal('classModal');
+      showToast('✅ Sinf muvaffaqiyatli saqlandi');
+      fetchAllData();
+    } else {
+      showToast('⚠️ Sinfni saqlashda xatolik yuz berdi');
+    }
+  } catch (err) {
+    showToast('⚠️ Server bilan bog\'lanishda xatolik');
+  }
+}
+
+async function deleteClass(id) {
+  if (!confirm('Haqiqatan ham ushbu sinfni o\'chirmoqchimisiz?')) return;
+  try {
+    const res = await fetch(`/api/classes/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      showToast('✅ Sinf o\'chirildi');
+      fetchAllData();
+    } else {
+      showToast('⚠️ Sinfni o\'chirishda xatolik yuz berdi');
+    }
+  } catch (err) {
+    showToast('⚠️ Server bilan bog\'lanishda xatolik');
+  }
+}
+
+// ================= STUDENTS TABLE =================
+function renderStudentsTable() {
+  const tbody = document.getElementById('studentsTableBody');
+  if (!tbody) return;
+
+  const search = (document.getElementById('studentSearchInput').value || '').toLowerCase().trim();
+  const classFilter = document.getElementById('studentClassFilter').value;
+  const gradeFilter = document.getElementById('studentGradeFilter').value;
+
+  const filtered = state.students.filter(s => {
+    if (search && !s.fullName.toLowerCase().includes(search)) return false;
+    if (classFilter && String(s.classId) !== String(classFilter)) return false;
+    if (gradeFilter && (!s.classCode || !s.classCode.startsWith(gradeFilter + '-'))) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha o\'quvchilar ro\'yxati bo\'sh. Yangi o\'quvchi qo\'shish uchun yuqoridagi tugmani bosing yoki Telegram bot orqali sertifikat yuboring.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map((s, idx) => `
+    <tr>
+      <td>${idx + 1}</td>
+      <td>
+        <div class="student-col" style="cursor:pointer;" onclick="openStudentDetail(${s.id})">
+          <img src="${s.photoUrl || '/logo.webp'}" class="avatar">
+          <div>
+            <b>${escapeHtml(s.fullName)}</b>
+            <div style="font-size:11.5px; color:var(--muted);">${s.gender === 'AYOL' ? 'Qiz bola' : 'O\'g\'il bola'}</div>
+          </div>
+        </div>
+      </td>
+      <td><span class="tag tag-blue">${escapeHtml(s.classCode)} (${escapeHtml(s.legacyCode || '')})</span></td>
+      <td>${escapeHtml(s.phone || '-')}</td>
+      <td>${escapeHtml(s.telegramUsername || '-')}</td>
+      <td><span class="tag tag-green">${s.certCount} ta</span></td>
+      <td>
+        <div>CHSB: <b>${(s.avgChsb || 0).toFixed(1)}</b></div>
+        <div style="font-size:11.5px; color:var(--muted);">Yakuniy: <b>${(s.avgFinal || s.avgBsb || 0).toFixed(1)}</b></div>
+      </td>
+      <td>${s.volunteerHours || 0} soat</td>
+      <td>
+        <div style="display:flex; gap:6px;">
+          <button class="btn small" onclick="openStudentDetail(${s.id})">Profil</button>
+          <button class="btn small" onclick="openReportModal('student', '${s.id}')">Hisobot</button>
+          <button class="btn small" onclick="openStudentModalForEdit(${s.id})">Tahrirlash</button>
+          <button class="btn small danger" onclick="deleteStudent(${s.id})">O'chirish</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+// ================= CERTIFICATES TABLE =================
+function renderCertsTable() {
+  const tbody = document.getElementById('certsTableBody');
+  if (!tbody) return;
+
+  const catFilter = document.getElementById('certCategoryFilter').value;
+  const search = (document.getElementById('certSearchInput').value || '').toLowerCase().trim();
+
+  const filtered = state.certificates.filter(c => {
+    if (catFilter && c.category !== catFilter) return false;
+    if (search && !(c.title.toLowerCase().includes(search) || (c.studentName && c.studentName.toLowerCase().includes(search)))) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha sertifikatlar mavjud emas. Telegram bot orqali yoki «Sertifikat qo\'shish» tugmasi bilan kiritish mumkin.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(c => `
+    <tr>
+      <td>${c.id}</td>
+      <td><b>${escapeHtml(c.studentName || '')}</b></td>
+      <td><span class="tag tag-blue">${escapeHtml(c.classCode || '')}</span></td>
+      <td><span class="tag tag-purple">${escapeHtml(c.category)}</span></td>
+      <td><b>${escapeHtml(c.title)}</b></td>
+      <td><span class="tag tag-green">${escapeHtml(c.score || '-')}</span></td>
+      <td>${escapeHtml(c.issuer || '')}</td>
+      <td>${escapeHtml(c.issueDate || '')}</td>
+      <td><span style="font-size:12px; color:var(--muted);">${escapeHtml(c.submittedBy || 'Admin')}</span></td>
+      <td>
+        ${c.fileUrl ? `<a href="${c.fileUrl}" target="_blank" class="btn small">Fayl</a>` : '<span style="color:var(--faint); font-size:12px;">Yo\'q</span>'}
+      </td>
+      <td>
+        <button class="btn small danger" onclick="deleteCertificate(${c.id})">O'chirish</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+// ================= BSB / CHSB TABLE =================
+function renderBsbTable() {
+  const tbody = document.getElementById('bsbTableBody');
+  if (!tbody) return;
+
+  const subj = document.getElementById('bsbSubjectFilter') ? document.getElementById('bsbSubjectFilter').value : '';
+  const quarter = document.getElementById('bsbQuarterFilter') ? document.getElementById('bsbQuarterFilter').value : '';
+
+  const filtered = state.bsbList.filter(b => {
+    if (subj && b.subject !== subj) return false;
+    if (quarter && String(b.quarter) !== String(quarter)) return false;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha baholar kiritilmagan. «Baho kiritish» tugmasi orqali CHSB va Yakuniy baholarni kiriting.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(b => `
+    <tr>
+      <td>${b.id}</td>
+      <td><b>${escapeHtml(b.studentName || '')}</b></td>
+      <td><span class="tag tag-blue">${escapeHtml(b.classCode || '')}</span></td>
+      <td><b>${escapeHtml(b.subject || '')}</b></td>
+      <td>${b.quarter}-chorak</td>
+      <td><span class="tag tag-blue">${b.chsbScore} / 40</span></td>
+      <td><b style="color:var(--accent); font-size:14px;">${b.finalScore || b.totalScore} / 100</b></td>
+      <td>${escapeHtml(b.recordedDate || '')}</td>
+      <td>
+        <button class="btn small danger" onclick="deleteBsb(${b.id})">O'chirish</button>
+      </td>
+    </tr>
+  `).join('');
+}
+
+// ================= EVENTS TABLE =================
+function renderEventsTable() {
+  const tbody = document.getElementById('eventsTableBody');
+  if (!tbody) return;
+
+  if (state.events.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha tadbirlar mavjud emas. «➕ Yangi tadbir yaratish» tugmasi orqali Zakovat, sport yoki debat tadbirlarini qo\'shing.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = state.events.map(ev => `
+    <tr>
+      <td>${ev.id}</td>
+      <td><b>${escapeHtml(ev.title)}</b></td>
+      <td><span class="tag tag-purple">${escapeHtml(ev.category)}</span></td>
+      <td>${escapeHtml(ev.eventDate)}</td>
+      <td>${escapeHtml(ev.location || '')}</td>
+      <td>
+        <span class="tag ${ev.status === 'OTKAZILGAN' ? 'tag-green' : 'tag-orange'}">
+          ${ev.status === 'OTKAZILGAN' ? 'O\'tkazilgan' : 'Rejalashtirilgan'}
+        </span>
+      </td>
+      <td><b>${ev.participantCount}</b> nafar</td>
+      <td>
+        <div style="display:flex; gap:6px;">
+          <button class="btn small primary" onclick="openEventModalForEdit(${ev.id})">Davomat / Tahrir</button>
+          <button class="btn small" onclick="openReportModal('event', '${ev.id}')">Hisobot</button>
+          <button class="btn small danger" onclick="deleteEvent(${ev.id})">O'chirish</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+// ================= LEADERBOARD =================
+function renderLeaderboard() {
+  const stBody = document.getElementById('leaderboardStudentsBody');
+  const clsBody = document.getElementById('leaderboardClassesBody');
+  if (!stBody || !clsBody) return;
+
+  const topStudents = [...state.students]
+    .sort((a, b) => b.certCount - a.certCount || (b.avgFinal || b.avgBsb || 0) - (a.avgFinal || a.avgBsb || 0))
+    .slice(0, 15);
+
+  if (topStudents.length === 0) {
+    stBody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha o\'quvchilar ro\'yxatga olinmagan.</td></tr>';
+  } else {
+    stBody.innerHTML = topStudents.map((s, idx) => `
+    <tr>
+      <td><b>#${idx + 1}</b></td>
+      <td>
+        <div class="student-col" style="cursor:pointer;" onclick="openStudentDetail(${s.id})">
+          <img src="${s.photoUrl || '/logo.webp'}" class="avatar">
+          <span><b>${escapeHtml(s.fullName)}</b></span>
+        </div>
+      </td>
+      <td><span class="tag tag-blue">${escapeHtml(s.classCode)}</span></td>
+      <td><span class="tag tag-green">${s.certCount} ta</span></td>
+      <td><b>${(s.avgFinal || s.avgBsb || 0).toFixed(1)} ball</b></td>
+    </tr>
+  `).join('');
+  }
+
+  // Top classes
+  const classScores = state.classes.map(c => {
+    const sts = state.students.filter(s => s.classId === c.id);
+    const certs = sts.reduce((acc, s) => acc + s.certCount, 0);
+    const avgFinal = sts.length ? sts.reduce((acc, s) => acc + (s.avgFinal || s.avgBsb || 0), 0) / sts.length : 0;
+    return { ...c, certs, avgFinal: Math.round(avgFinal * 10) / 10 };
+  }).sort((a, b) => b.certs - a.certs || b.avgFinal - a.avgFinal);
+
+  clsBody.innerHTML = classScores.map((c, idx) => `
+    <tr>
+      <td><b>#${idx + 1}</b></td>
+      <td><span class="tag tag-blue">${escapeHtml(c.code)}</span></td>
+      <td><b>${escapeHtml(c.legacyCode)}</b></td>
+      <td><span class="tag tag-green">${c.certs} ta</span></td>
+      <td><b>${(c.avgFinal || 0).toFixed(1)} ball</b></td>
+    </tr>
+  `).join('');
+}
+
+// ================= STUDENT DETAIL PROFILE MODAL =================
+async function openStudentDetail(studentId) {
+  try {
+    const res = await fetch(`/api/students/${studentId}`);
+    const data = await res.json();
+    const s = data.student;
+    const certs = data.certificates || [];
+    const bsb = data.assessments || [];
+
+    const body = document.getElementById('studentDetailBody');
+    body.innerHTML = `
+      <div class="profile-head">
+        <img src="${s.photoUrl || '/logo.webp'}" class="profile-avatar">
+        <div class="profile-info">
+          <h2>${escapeHtml(s.fullName)}</h2>
+          <p>Sinfi: <b>${escapeHtml(s.classCode)}</b> (Eski: ${escapeHtml(s.legacyCode || '-')}) • ${s.gender === 'AYOL' ? 'Qiz bola' : 'O\'g\'il bola'}</p>
+          <p style="margin-top:4px;">Tel: ${escapeHtml(s.phone || 'Kiritilmagan')} • Telegram: <b>${escapeHtml(s.telegramUsername || '-')}</b></p>
+        </div>
+      </div>
+
+      <div class="profile-stats">
+        <div class="p-stat">
+          <div class="ps-val">${certs.length}</div>
+          <div class="ps-lbl">Sertifikatlar</div>
+        </div>
+        <div class="p-stat">
+          <div class="ps-val" style="color:var(--accent);">${(s.avgChsb || 0).toFixed(1)}</div>
+          <div class="ps-lbl">O'rtacha CHSB (40)</div>
+        </div>
+        <div class="p-stat">
+          <div class="ps-val" style="color:var(--green);">${(s.avgFinal || s.avgBsb || 0).toFixed(1)}</div>
+          <div class="ps-lbl">Yakuniy ball (100)</div>
+        </div>
+        <div class="p-stat">
+          <div class="ps-val">${s.volunteerHours || 0}</div>
+          <div class="ps-lbl">Volontyorlik (soat)</div>
+        </div>
+      </div>
+
+      <h4 style="font-size:15px; margin-bottom:10px;">Sertifikatlar ro'yxati:</h4>
+      ${certs.length === 0 ? '<p style="color:var(--muted); font-size:13px;">Hozircha sertifikatlar mavjud emas.</p>' : `
+        <div class="table-wrap" style="margin-bottom:16px;">
+          <table>
+            <thead>
+              <tr>
+                <th>Yo'nalish</th>
+                <th>Sertifikat</th>
+                <th>Ball</th>
+                <th>Tashkilot</th>
+                <th>Sana</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${certs.map(c => `
+                <tr>
+                  <td><span class="tag tag-purple">${escapeHtml(c.category)}</span></td>
+                  <td><b>${escapeHtml(c.title)}</b></td>
+                  <td><span class="tag tag-green">${escapeHtml(c.score || '-')}</span></td>
+                  <td>${escapeHtml(c.issuer || '')}</td>
+                  <td>${escapeHtml(c.issueDate || '')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `}
+
+      <h4 style="font-size:15px; margin-bottom:10px;">CHSB va Yakuniy baholar:</h4>
+      ${bsb.length === 0 ? '<p style="color:var(--muted); font-size:13px;">Baholar kiritilmagan.</p>' : `
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fan</th>
+                <th>Chorak</th>
+                <th>CHSB (40)</th>
+                <th>Yakuniy ball (100)</th>
+                <th>Sana</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bsb.map(b => `
+                <tr>
+                  <td><b>${escapeHtml(b.subject)}</b></td>
+                  <td>${b.quarter}-chorak</td>
+                  <td><span class="tag tag-blue">${b.chsbScore} / 40</span></td>
+                  <td><b style="color:var(--accent); font-size:13px;">${b.finalScore || b.totalScore} / 100</b></td>
+                  <td>${escapeHtml(b.recordedDate || '')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `}
+    `;
+
+    document.getElementById('btnDownloadSingleStudentReport').onclick = () => {
+      openReportModal('student', String(studentId));
+    };
+
+    openModal('studentDetailModal');
+  } catch (err) {
+    console.error(err);
+    showToast('⚠️ O\'quvchi profilini yuklashda xatolik');
+  }
+}
+
+// ================= REPORT MODAL & 5 FORMAT EXPORTS =================
+function openReportModal(scope = 'school', targetId = '') {
+  let mappedScope = scope;
+  if (scope === 'student_list' || scope === 'certs' || scope === 'bsb' || scope === 'leaderboard') {
+    mappedScope = 'school';
+  }
+
+  const scopeSel = document.getElementById('reportScopeSelect');
+  if (scopeSel) {
+    scopeSel.value = mappedScope;
+  }
+  onReportScopeChange();
+
+  if (targetId) {
+    const tSel = document.getElementById('reportTargetSelect');
+    if (tSel) tSel.value = targetId;
+  }
+
+  // Pre-configure checkboxes based on button context
+  if (scope === 'student_list') {
+    toggleAllChecks(false);
+    document.getElementById('chkStudentList').checked = true;
+    document.getElementById('chkContacts').checked = true;
+    document.getElementById('chkClassRankings').checked = true;
+    document.getElementById('chkOfficialHeader').checked = true;
+  } else if (scope === 'certs') {
+    toggleAllChecks(false);
+    document.getElementById('chkStudentList').checked = true;
+    document.getElementById('chkCertificates').checked = true;
+    document.getElementById('chkCertStats').checked = true;
+    document.getElementById('chkOfficialHeader').checked = true;
+  } else if (scope === 'bsb') {
+    toggleAllChecks(false);
+    document.getElementById('chkStudentList').checked = true;
+    document.getElementById('chkChsb').checked = true;
+    document.getElementById('chkBsb').checked = true;
+    document.getElementById('chkSubjectBreakdown').checked = true;
+    document.getElementById('chkOfficialHeader').checked = true;
+  } else if (scope === 'leaderboard') {
+    toggleAllChecks(false);
+    document.getElementById('chkStudentRankings').checked = true;
+    document.getElementById('chkClassRankings').checked = true;
+    document.getElementById('chkChsb').checked = true;
+    document.getElementById('chkBsb').checked = true;
+    document.getElementById('chkCertStats').checked = true;
+    document.getElementById('chkOfficialHeader').checked = true;
+  } else if (scope === 'school' || scope === 'class' || scope === 'parallel') {
+    toggleAllChecks(true);
+  }
+
+  openModal('reportModal');
+}
+
+function onReportScopeChange() {
+  const scope = document.getElementById('reportScopeSelect').value;
+  const grp = document.getElementById('reportTargetGroup');
+  const sel = document.getElementById('reportTargetSelect');
+  const lbl = document.getElementById('reportTargetLabel');
+
+  if (scope === 'school') {
+    grp.style.display = 'none';
+  } else if (scope === 'parallel') {
+    grp.style.display = 'block';
+    lbl.textContent = 'Parallel (sinf guruhi)ni tanlang:';
+    sel.innerHTML = [5,6,7,8,9,10,11].map(g => `<option value="${g}">${g}-sinflar paralleli</option>`).join('');
+  } else if (scope === 'class') {
+    grp.style.display = 'block';
+    lbl.textContent = 'Aniq sinfni tanlang:';
+    sel.innerHTML = state.classes.map(c => `<option value="${c.code}">${c.code} (${c.legacyCode})</option>`).join('');
+  } else if (scope === 'event') {
+    grp.style.display = 'block';
+    lbl.textContent = 'Tadbirni tanlang:';
+    sel.innerHTML = '<option value="">Barcha maktab tadbirlari (Umumiy hisobot)</option>' + state.events.map(e => `<option value="${e.id}">${escapeHtml(e.title)} (${escapeHtml(e.eventDate || '')})</option>`).join('');
+  } else if (scope === 'student') {
+    grp.style.display = 'block';
+    lbl.textContent = 'O\'quvchini tanlang:';
+    sel.innerHTML = state.students.map(s => `<option value="${s.id}">${s.fullName} (${s.classCode})</option>`).join('');
+  }
+}
+
+function selectFormat(fmt) {
+  selectedReportFormat = fmt;
+  document.querySelectorAll('.format-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.fmt === fmt);
+  });
+}
+
+function toggleAllChecks(check) {
+  document.querySelectorAll('.checklist-grid input[type="checkbox"]').forEach(c => c.checked = check);
+}
+
+async function executeReportDownload() {
+  const btn = document.getElementById('btnExecuteDownload');
+  btn.disabled = true;
+  btn.textContent = '⏳ Yuklanmoqda...';
+
+  const scope = document.getElementById('reportScopeSelect').value;
+  const targetId = scope === 'school' ? '' : document.getElementById('reportTargetSelect').value;
+
+  const payload = {
+    format: selectedReportFormat,
+    scope: scope,
+    targetId: targetId,
+    incStudentList: document.getElementById('chkStudentList').checked,
+    incContacts: document.getElementById('chkContacts').checked,
+    incCertificates: document.getElementById('chkCertificates').checked,
+    incCertStats: document.getElementById('chkCertStats').checked,
+    incBsb: document.getElementById('chkBsb').checked,
+    incChsb: document.getElementById('chkChsb').checked,
+    incSubjectBreakdown: document.getElementById('chkSubjectBreakdown').checked,
+    incVolunteering: document.getElementById('chkVolunteering').checked,
+    incEvents: document.getElementById('chkEvents').checked,
+    incAttendance: document.getElementById('chkAttendance').checked,
+    incStudentRankings: document.getElementById('chkStudentRankings').checked,
+    incClassRankings: document.getElementById('chkClassRankings').checked,
+    incStarastaInfo: document.getElementById('chkStarastaInfo').checked,
+    incOfficialHeader: document.getElementById('chkOfficialHeader').checked
+  };
+
+  try {
+    const res = await fetch('/api/reports/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+
+    if (!res.ok) throw new Error('Yuklab olishda xatolik yuz berdi');
+
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    let filename = `sergeli_tim_hisobot_${Date.now()}.${selectedReportFormat}`;
+    const match = disposition.match(/filename="?([^";]+)"?/);
+    if (match && match[1]) filename = match[1];
+
+    const link = document.createElement('a');
+    link.href = window.URL.createObjectURL(blob);
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    closeModal('reportModal');
+    showToast(`✅ Hisobot muvaffaqiyatli saqlandi: ${filename}`);
+  } catch (err) {
+    console.error(err);
+    showToast('⚠️ Hisobotni yaratishda xatolik yuz berdi');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Hisobotni yuklab olish';
+  }
+}
+
+// ================= ADD / EDIT STUDENT =================
+function openStudentModalForEdit(studentId) {
+  document.getElementById('editStudentId').value = studentId || '';
+  document.getElementById('editStudentPhotoFile').value = '';
+
+  if (studentId) {
+    const s = state.students.find(x => x.id === studentId);
+    if (s) {
+      document.getElementById('studentEditTitle').textContent = 'O\'quvchi ma\'lumotlarini tahrirlash';
+      document.getElementById('editStudentFullName').value = s.fullName;
+      document.getElementById('editStudentClassSelect').value = s.classId;
+      document.getElementById('editStudentGender').value = s.gender || 'ERKAK';
+      document.getElementById('editStudentBirthDate').value = s.birthDate || '';
+      document.getElementById('editStudentPhone').value = s.phone || '';
+      document.getElementById('editStudentTelegram').value = s.telegramUsername || '';
+      document.getElementById('editStudentNotes').value = s.notes || '';
+    }
+  } else {
+    document.getElementById('studentEditTitle').textContent = 'Yangi o\'quvchi qo\'shish';
+    document.getElementById('editStudentFullName').value = '';
+    document.getElementById('editStudentPhone').value = '';
+    document.getElementById('editStudentTelegram').value = '';
+    document.getElementById('editStudentNotes').value = '';
+    document.getElementById('editStudentBirthDate').value = '';
+  }
+  openModal('studentEditModal');
+}
+
+async function saveStudentFromModal() {
+  const id = document.getElementById('editStudentId').value;
+  const fullName = document.getElementById('editStudentFullName').value.trim();
+  const classId = document.getElementById('editStudentClassSelect').value;
+
+  if (!fullName) {
+    alert('Iltimos, o\'quvchining to\'liq familiyasi va ismini kiriting.');
+    return;
+  }
+
+  const payload = {
+    id: id ? Number(id) : null,
+    classId: Number(classId),
+    fullName: fullName,
+    gender: document.getElementById('editStudentGender').value,
+    birthDate: document.getElementById('editStudentBirthDate').value,
+    phone: document.getElementById('editStudentPhone').value,
+    telegramUsername: document.getElementById('editStudentTelegram').value,
+    notes: document.getElementById('editStudentNotes').value
+  };
+
+  try {
+    const res = await fetch('/api/students', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    const saved = await res.json();
+
+    // Check if photo file uploaded
+    const photoFile = document.getElementById('editStudentPhotoFile').files[0];
+    if (photoFile && saved.id) {
+      const fd = new FormData();
+      fd.append('file', photoFile);
+      await fetch(`/api/students/${saved.id}/photo`, { method: 'POST', body: fd });
+    }
+
+    closeModal('studentEditModal');
+    showToast('✅ O\'quvchi muvaffaqiyatli saqlandi!');
+    fetchAllData();
+  } catch (err) {
+    console.error(err);
+    showToast('⚠️ Saqlashda xatolik yuz berdi');
+  }
+}
+
+async function deleteStudent(id) {
+  if (!confirm('Ushbu o\'quvchini ro\'yxatdan o\'chirishga ishonchingiz komilmi?')) return;
+  try {
+    await fetch(`/api/students/${id}`, { method: 'DELETE' });
+    showToast('✅ O\'quvchi o\'chirildi');
+    fetchAllData();
+  } catch (err) {
+    showToast('⚠️ O\'chirishda xatolik');
+  }
+}
+
+// ================= ADD CERTIFICATE =================
+function openCertModal() {
+  document.getElementById('certTitleInput').value = '';
+  document.getElementById('certScoreInput').value = '';
+  document.getElementById('certIssuerInput').value = '';
+  document.getElementById('certDateInput').value = new Date().toISOString().split('T')[0];
+  document.getElementById('certFileInput').value = '';
+  openModal('certModal');
+}
+
+async function saveCertificateFromModal() {
+  const studentId = document.getElementById('certStudentSelect').value;
+  const category = document.getElementById('certCategorySelect').value;
+  const title = document.getElementById('certTitleInput').value.trim();
+  const score = document.getElementById('certScoreInput').value.trim();
+  const issuer = document.getElementById('certIssuerInput').value.trim();
+  const date = document.getElementById('certDateInput').value;
+
+  if (!title) {
+    alert('Iltimos, sertifikat nomini kiriting.');
+    return;
+  }
+
+  let fileUrl = '';
+  const file = document.getElementById('certFileInput').files[0];
+  if (file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const upRes = await fetch('/api/certificates/upload', { method: 'POST', body: fd });
+    const upData = await upRes.json();
+    if (upData.fileUrl) fileUrl = upData.fileUrl;
+  }
+
+  const payload = {
+    studentId: Number(studentId),
+    category: category,
+    title: title,
+    score: score,
+    issuer: issuer,
+    issueDate: date,
+    fileUrl: fileUrl,
+    verified: true,
+    submittedBy: 'Admin'
+  };
+
+  try {
+    await fetch('/api/certificates', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    closeModal('certModal');
+    showToast('✅ Sertifikat muvaffaqiyatli saqlandi!');
+    fetchAllData();
+  } catch (err) {
+    showToast('⚠️ Sertifikatni saqlashda xatolik');
+  }
+}
+
+async function deleteCertificate(id) {
+  if (!confirm('Sertifikatni o\'chirishga ishonchingiz komilmi?')) return;
+  try {
+    await fetch(`/api/certificates/${id}`, { method: 'DELETE' });
+    showToast('✅ Sertifikat o\'chirildi');
+    fetchAllData();
+  } catch (err) {
+    showToast('⚠️ Xatolik yuz berdi');
+  }
+}
+
+// ================= ADD / EDIT ASSESSMENT =================
+function openBsbModal() {
+  const chsb = document.getElementById('chsbScoreInput');
+  const final = document.getElementById('finalScoreInput');
+  if (chsb) chsb.value = '';
+  if (final) final.value = '';
+  document.getElementById('bsbDateInput').value = new Date().toISOString().split('T')[0];
+  openModal('bsbModal');
+}
+
+async function saveBsbFromModal() {
+  const studentId = document.getElementById('bsbStudentSelect').value;
+  const subject = document.getElementById('bsbSubjectSelect').value;
+  const quarter = document.getElementById('bsbQuarterSelect').value;
+  const chsb = parseFloat(document.getElementById('chsbScoreInput').value) || 0;
+  const finalScore = parseFloat(document.getElementById('finalScoreInput').value) || 0;
+  const date = document.getElementById('bsbDateInput').value;
+
+  if (!studentId) {
+    alert('Iltimos, o\'quvchini tanlang.');
+    return;
+  }
+
+  const payload = {
+    studentId: Number(studentId),
+    subject: subject,
+    quarter: Number(quarter),
+    chsbScore: Math.min(40, Math.max(0, chsb)),
+    finalScore: Math.min(100, Math.max(0, finalScore)),
+    totalScore: Math.min(100, Math.max(0, finalScore)),
+    recordedDate: date
+  };
+
+  try {
+    await fetch('/api/bsb', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    closeModal('bsbModal');
+    showToast('Baho muvaffaqiyatli saqlandi!');
+    fetchAllData();
+  } catch (err) {
+    showToast('Bahoni saqlashda xatolik yuz berdi');
+  }
+}
+
+async function deleteBsb(id) {
+  if (!confirm('Ushbu bahoni o\'chirishga ishonchingiz komilmi?')) return;
+  try {
+    await fetch(`/api/bsb/${id}`, { method: 'DELETE' });
+    showToast('✅ Baho o\'chirildi');
+    fetchAllData();
+  } catch (err) {
+    showToast('⚠️ Xatolik yuz berdi');
+  }
+}
+
+// ================= EVENTS & ATTENDANCE =================
+async function openEventModalForEdit(eventId) {
+  document.getElementById('editEventId').value = eventId || '';
+  const partSec = document.getElementById('eventParticipantsSection');
+  const directBtn = document.getElementById('btnEventExportDirect');
+
+  if (eventId) {
+    document.getElementById('eventModalTitle').textContent = 'Tadbirni tahrirlash va Davomat';
+    if (directBtn) directBtn.style.display = 'inline-block';
+    const ev = state.events.find(e => e.id === eventId);
+    if (ev) {
+      document.getElementById('editEventTitle').value = ev.title;
+      document.getElementById('editEventCategory').value = ev.category;
+      document.getElementById('editEventDate').value = ev.eventDate;
+      document.getElementById('editEventLocation').value = ev.location || '';
+      document.getElementById('editEventStatus').value = ev.status;
+      document.getElementById('editEventDesc').value = ev.description || '';
+    }
+    partSec.style.display = 'block';
+    loadEventParticipants(eventId);
+  } else {
+    document.getElementById('eventModalTitle').textContent = 'Yangi tadbir yaratish';
+    if (directBtn) directBtn.style.display = 'none';
+    document.getElementById('editEventTitle').value = '';
+    document.getElementById('editEventLocation').value = '';
+    document.getElementById('editEventDesc').value = '';
+    document.getElementById('editEventDate').value = new Date().toISOString().split('T')[0];
+    partSec.style.display = 'none';
+  }
+  openModal('eventModal');
+}
+
+function exportCurrentEventReport() {
+  const eventId = document.getElementById('editEventId').value;
+  if (!eventId) return;
+  closeModal('eventModal');
+  openReportModal('event', eventId);
+}
+
+async function loadEventParticipants(eventId) {
+  const tbody = document.getElementById('eventParticipantsTableBody');
+  if (!tbody) return;
+
+  try {
+    const res = await fetch(`/api/events/${eventId}/participants`);
+    const list = await res.json();
+
+    if (!list || list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; color:var(--muted);">Ishtirokchilar qo\'shilmagan.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = list.map(p => `
+      <tr>
+        <td><b>${escapeHtml(p.studentName)}</b></td>
+        <td><span class="tag tag-blue">${escapeHtml(p.classCode)}</span></td>
+        <td>
+          <select class="filter-select" style="padding:4px 8px; font-size:12px;" onchange="updateParticipantAttendance(${eventId}, ${p.id}, this.value, '${escapeHtml(p.roleOrResult || '')}')">
+            <option value="QATNASHDI" ${p.attendance === 'QATNASHDI' ? 'selected' : ''}>Qatnashdi</option>
+            <option value="KELMADI" ${p.attendance === 'KELMADI' ? 'selected' : ''}>Kelmadi</option>
+            <option value="SABABLI" ${p.attendance === 'SABABLI' ? 'selected' : ''}>Sababli</option>
+          </select>
+        </td>
+        <td>
+          <input type="text" class="form-control" style="padding:4px 8px; font-size:12px;" value="${escapeHtml(p.roleOrResult || '')}" onblur="updateParticipantAttendance(${eventId}, ${p.id}, '${p.attendance}', this.value)" placeholder="1-o'rin / Spiker...">
+        </td>
+        <td>
+          <button class="btn small danger" onclick="deleteParticipant(${eventId}, ${p.id})">O'chirish</button>
+        </td>
+      </tr>
+    `).join('');
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+async function updateParticipantAttendance(eventId, partId, attendance, roleOrResult) {
+  try {
+    await fetch(`/api/events/${eventId}/participants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: partId, attendance, roleOrResult })
+    });
+    showToast('Davomat yangilandi');
+  } catch (err) {
+    showToast('Xatolik');
+  }
+}
+
+async function addParticipantToEvent() {
+  const eventId = document.getElementById('editEventId').value;
+  const studentId = document.getElementById('addParticipantStudentSelect').value;
+  if (!eventId || !studentId) return;
+
+  try {
+    await fetch(`/api/events/${eventId}/participants`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ studentId: Number(studentId), attendance: 'QATNASHDI', roleOrResult: 'Ishtirokchi' })
+    });
+    loadEventParticipants(eventId);
+    showToast('Ishtirokchi qo\'shildi');
+  } catch (err) {
+    showToast('Xatolik');
+  }
+}
+
+async function deleteParticipant(eventId, partId) {
+  try {
+    await fetch(`/api/events/participants/${partId}`, { method: 'DELETE' });
+    loadEventParticipants(eventId);
+    showToast('O\'chirildi');
+  } catch (err) {
+    showToast('Xatolik');
+  }
+}
+
+async function saveEventFromModal() {
+  const id = document.getElementById('editEventId').value;
+  const title = document.getElementById('editEventTitle').value.trim();
+  const category = document.getElementById('editEventCategory').value;
+  const date = document.getElementById('editEventDate').value;
+  const location = document.getElementById('editEventLocation').value.trim();
+  const status = document.getElementById('editEventStatus').value;
+  const desc = document.getElementById('editEventDesc').value.trim();
+
+  if (!title) {
+    alert('Iltimos, tadbir nomini kiriting.');
+    return;
+  }
+
+  const payload = {
+    id: id ? Number(id) : null,
+    title,
+    category,
+    eventDate: date,
+    location,
+    status,
+    description: desc
+  };
+
+  try {
+    await fetch('/api/events', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    closeModal('eventModal');
+    showToast('✅ Tadbir saqlandi!');
+    fetchAllData();
+  } catch (err) {
+    showToast('⚠️ Tadbirni saqlashda xatolik');
+  }
+}
+
+async function deleteEvent(id) {
+  if (!confirm('Tadbirni butunlay o\'chirmoqchimisiz?')) return;
+  try {
+    await fetch(`/api/events/${id}`, { method: 'DELETE' });
+    showToast('✅ Tadbir o\'chirildi');
+    fetchAllData();
+  } catch (err) {
+    showToast('⚠️ Xatolik');
+  }
+}
+
+// ================= ROLES & PERMISSIONS (RBAC) =================
+function renderRoleSelector() {
+  const sel = document.getElementById('roleSwitchSelect');
+  if (!sel || !state.roles) return;
+
+  sel.innerHTML = state.roles.map(r => `
+    <option value="${r.id}" ${state.currentRole && state.currentRole.id === r.id ? 'selected' : ''}>
+      ${escapeHtml(r.displayName)}
+    </option>
+  `).join('');
+
+  updateRolePillBadge();
+}
+
+function updateRolePillBadge() {
+  const dot = document.querySelector('.role-dot');
+  if (!dot || !state.currentRole) return;
+  const name = state.currentRole.name || '';
+  if (name.includes('PREZIDENT')) {
+    dot.style.background = '#ffd700';
+    dot.style.boxShadow = '0 0 6px #ffd700';
+  } else if (name.includes('ANALITIK') || name.includes('IT')) {
+    dot.style.background = '#af52de';
+    dot.style.boxShadow = '0 0 6px #af52de';
+  } else if (name.includes('VAZIR')) {
+    dot.style.background = '#0071e3';
+    dot.style.boxShadow = '0 0 6px #0071e3';
+  } else if (name.includes('SARDOR')) {
+    dot.style.background = '#30d158';
+    dot.style.boxShadow = '0 0 6px #30d158';
+  } else {
+    dot.style.background = '#ff9500';
+    dot.style.boxShadow = '0 0 6px #ff9500';
+  }
+}
+
+async function onRoleSwitchChange(roleId) {
+  try {
+    const res = await fetch(`/api/roles/current/${roleId}`, { method: 'POST' });
+    if (res.ok) {
+      state.currentRole = await res.json();
+      updateRolePillBadge();
+      applyRolePermissions();
+      renderRolesMatrix();
+      renderSystemUsersTable();
+      showToast(`👤 Faol rol almashtirildi: ${state.currentRole.displayName}`);
+    }
+  } catch (err) {
+    showToast('⚠️ Rolni almashtirishda xatolik');
+  }
+}
+
+function applyRolePermissions() {
+  if (!state.currentRole) return;
+  const r = state.currentRole;
+
+  // 1. Students & Classes edit
+  const btnAddStudent = document.querySelector('button[onclick*="openStudentModalForEdit"]');
+  if (btnAddStudent) {
+    btnAddStudent.style.display = r.permStudentsEdit ? 'inline-flex' : 'none';
+  }
+  const btnAddClass = document.querySelector('button[onclick*="openClassModal"]');
+  if (btnAddClass) {
+    btnAddClass.style.display = r.permStudentsEdit ? 'inline-flex' : 'none';
+  }
+
+  // 2. Grades edit
+  const btnAddBsb = document.querySelector('button[onclick*="openBsbModal"]');
+  if (btnAddBsb) {
+    btnAddBsb.style.display = r.permGradesEdit ? 'inline-flex' : 'none';
+  }
+
+  // 3. Certificates edit
+  const btnAddCert = document.querySelector('button[onclick*="openCertModal"]');
+  if (btnAddCert) {
+    btnAddCert.style.display = r.permCertsEdit ? 'inline-flex' : 'none';
+  }
+
+  // 4. Events edit
+  const btnAddEvent = document.querySelector('button[onclick*="openEventModalForEdit"]');
+  if (btnAddEvent) {
+    btnAddEvent.style.display = r.permEventsEdit ? 'inline-flex' : 'none';
+  }
+
+  // 5. Reports download
+  const btnReport = document.getElementById('btnOpenReportModal');
+  if (btnReport) {
+    btnReport.disabled = !r.permReportsDownload;
+    btnReport.title = r.permReportsDownload ? 'Hisobot yuklab olish' : 'Hisobot olish huquqi yo\'q';
+  }
+
+  // 6. Roles & Council management
+  const btnAddCouncil = document.getElementById('btnAddCouncilUser');
+  if (btnAddCouncil) {
+    btnAddCouncil.style.display = r.permRolesManage ? 'inline-flex' : 'none';
+  }
+}
+
+function renderRolesMatrix() {
+  const tbody = document.getElementById('rolesMatrixTableBody');
+  if (!tbody || !state.roles) return;
+
+  const canManage = state.currentRole && state.currentRole.permRolesManage;
+
+  tbody.innerHTML = state.roles.map(r => `
+    <tr>
+      <td>
+        <div style="display:flex; flex-direction:column; gap:2px;">
+          <b>${escapeHtml(r.displayName)}</b>
+          <span style="font-size:11.5px; color:var(--muted);">${escapeHtml(r.description || '')}</span>
+        </div>
+      </td>
+      <td>
+        <span class="perm-scope-badge ${r.classScope === 'CLASS_ONLY' ? 'scope-class' : 'scope-all'}">
+          ${r.classScope === 'CLASS_ONLY' ? 'Sinf doirasida' : 'Butun maktab'}
+        </span>
+      </td>
+      <td class="perm-cell">
+        <input type="checkbox" class="perm-checkbox" title="O'quvchilarni tahrirlash" ${r.permStudentsEdit ? 'checked' : ''} ${!canManage ? 'disabled' : ''} onchange="toggleRolePerm(${r.id}, 'permStudentsEdit', this.checked)">
+      </td>
+      <td class="perm-cell">
+        <input type="checkbox" class="perm-checkbox" title="Baholash (CHSB) kiritish" ${r.permGradesEdit ? 'checked' : ''} ${!canManage ? 'disabled' : ''} onchange="toggleRolePerm(${r.id}, 'permGradesEdit', this.checked)">
+      </td>
+      <td class="perm-cell">
+        <input type="checkbox" class="perm-checkbox" title="Sertifikatlar boshqaruvi" ${r.permCertsEdit ? 'checked' : ''} ${!canManage ? 'disabled' : ''} onchange="toggleRolePerm(${r.id}, 'permCertsEdit', this.checked)">
+      </td>
+      <td class="perm-cell">
+        <input type="checkbox" class="perm-checkbox" title="Tadbirlar va Davomat" ${r.permEventsEdit ? 'checked' : ''} ${!canManage ? 'disabled' : ''} onchange="toggleRolePerm(${r.id}, 'permEventsEdit', this.checked)">
+      </td>
+      <td class="perm-cell">
+        <input type="checkbox" class="perm-checkbox" title="Hisobotlarni yuklab olish" ${r.permReportsDownload ? 'checked' : ''} ${!canManage ? 'disabled' : ''} onchange="toggleRolePerm(${r.id}, 'permReportsDownload', this.checked)">
+      </td>
+      <td class="perm-cell">
+        <input type="checkbox" class="perm-checkbox" title="Rollar sozlamasi" ${r.permRolesManage ? 'checked' : ''} ${!canManage ? 'disabled' : ''} onchange="toggleRolePerm(${r.id}, 'permRolesManage', this.checked)">
+      </td>
+      <td>
+        ${canManage ? `<button class="btn small" onclick="openRoleEditModal(${r.id})">Tahrirlash</button>` : '<span style="color:var(--muted); font-size:12px;">Cheklangan</span>'}
+      </td>
+    </tr>
+  `).join('');
+}
+
+async function toggleRolePerm(roleId, permKey, isChecked) {
+  const role = state.roles.find(r => r.id === roleId);
+  if (!role) return;
+
+  role[permKey] = isChecked;
+
+  try {
+    const res = await fetch(`/api/roles/${roleId}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(role)
+    });
+    if (res.ok) {
+      showToast(`✅ "${role.displayName}" uchun ruxsat yangilandi!`);
+      if (state.currentRole && state.currentRole.id === roleId) {
+        state.currentRole = role;
+        applyRolePermissions();
+      }
+    } else {
+      showToast('⚠️ Ruxsatni saqlashda xatolik');
+      role[permKey] = !isChecked;
+      renderRolesMatrix();
+    }
+  } catch (err) {
+    showToast('⚠️ Server bilan bog\'lanishda xatolik');
+    role[permKey] = !isChecked;
+    renderRolesMatrix();
+  }
+}
+
+function openRoleEditModal(roleId) {
+  const role = state.roles.find(r => r.id === roleId);
+  if (!role) return;
+
+  document.getElementById('editRoleId').value = role.id;
+  document.getElementById('editRoleDisplayName').value = role.displayName || '';
+  document.getElementById('editRoleDescription').value = role.description || '';
+  document.getElementById('editRoleClassScope').value = role.classScope || 'ALL';
+
+  openModal('roleEditModal');
+}
+
+async function saveRoleDetailsFromModal() {
+  const id = document.getElementById('editRoleId').value;
+  const role = state.roles.find(r => r.id === Number(id));
+  if (!role) return;
+
+  role.displayName = document.getElementById('editRoleDisplayName').value.trim();
+  role.description = document.getElementById('editRoleDescription').value.trim();
+  role.classScope = document.getElementById('editRoleClassScope').value;
+
+  try {
+    const res = await fetch(`/api/roles/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(role)
+    });
+    if (res.ok) {
+      closeModal('roleEditModal');
+      showToast('✅ Lavozim ma\'lumotlari saqlandi');
+      fetchAllData();
+    } else {
+      showToast('⚠️ Saqlashda xatolik');
+    }
+  } catch (err) {
+    showToast('⚠️ Xatolik');
+  }
+}
+
+// ================= SYSTEM USERS MANAGEMENT =================
+function getRoleTagClass(roleName) {
+  if (!roleName) return 'tag-blue';
+  if (roleName.includes('ANALITIK')) return 'tag-analitik';
+  if (roleName.includes('VAZIR')) return 'tag-vazir';
+  if (roleName.includes('SARDOR')) return 'tag-sardor';
+  return 'tag-ustoz';
+}
+
+function renderSystemUsersTable() {
+  const tbody = document.getElementById('systemUsersTableBody');
+  if (!tbody || !state.systemUsers) return;
+
+  const canManage = state.currentRole && state.currentRole.permRolesManage;
+
+  if (state.systemUsers.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:24px; color:var(--muted);">A\'zolar mavjud emas.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = state.systemUsers.map(u => `
+    <tr>
+      <td><b>#${u.id}</b></td>
+      <td><b>${escapeHtml(u.fullName)}</b></td>
+      <td><code>${escapeHtml(u.username)}</code></td>
+      <td>
+        <span class="tag ${getRoleTagClass(u.roleName)}">${escapeHtml(u.roleDisplayName || u.roleName)}</span>
+      </td>
+      <td>${u.classCode ? `<b>${escapeHtml(u.classCode)}</b>` : '<span style="color:var(--muted);">Butun maktab</span>'}</td>
+      <td>${u.phone ? `<a href="tel:${escapeHtml(u.phone)}" style="color:var(--text); text-decoration:none;"><b>${escapeHtml(u.phone)}</b></a>` : '<span style="color:var(--muted);">-</span>'}</td>
+      <td>${escapeHtml(u.telegramContact || '-')}</td>
+      <td><span class="tag tag-green">${u.active ? 'Faol' : 'Nofaol'}</span></td>
+      <td>
+        ${canManage ? `
+          <div style="display:flex; gap:6px;">
+            <button class="btn small" onclick="openUserModalForEdit(${u.id})">Tahrirlash</button>
+            <button class="btn small danger" onclick="deleteSystemUser(${u.id})">O'chirish</button>
+          </div>
+        ` : '<span style="color:var(--muted); font-size:12px;">Cheklangan</span>'}
+      </td>
+    </tr>
+  `).join('');
+}
+
+function openUserModalForEdit(userId) {
+  const title = document.getElementById('userModalTitle');
+  const roleSel = document.getElementById('editUserRoleId');
+  const classSel = document.getElementById('editUserClassCode');
+
+  // Populate roles dropdown
+  roleSel.innerHTML = state.roles.map(r => `
+    <option value="${r.id}">${escapeHtml(r.displayName)}</option>
+  `).join('');
+
+  // Populate classes dropdown
+  classSel.innerHTML = '<option value="">Biriktirilmagan (Butun maktab)</option>' +
+    state.classes.map(c => `<option value="${c.code}">${c.code} (${c.legacyCode})</option>`).join('');
+
+  if (userId) {
+    const user = state.systemUsers.find(u => u.id === userId);
+    if (!user) return;
+    title.textContent = "Kengash a'zosini tahrirlash";
+    document.getElementById('editUserId').value = user.id;
+    document.getElementById('editUserFullName').value = user.fullName || '';
+    document.getElementById('editUserUsername').value = user.username || '';
+    document.getElementById('editUserRoleId').value = user.roleId || '';
+    document.getElementById('editUserClassCode').value = user.classCode || '';
+    document.getElementById('editUserPhone').value = user.phone || '';
+    document.getElementById('editUserTelegram').value = user.telegramContact || '';
+    onUserRoleSelectChange(user.roleId);
+  } else {
+    title.textContent = "Yangi a'zo biriktirish";
+    document.getElementById('editUserId').value = '';
+    document.getElementById('editUserFullName').value = '';
+    document.getElementById('editUserUsername').value = '';
+    document.getElementById('editUserPhone').value = '';
+    document.getElementById('editUserTelegram').value = '';
+    if (state.roles.length) {
+      document.getElementById('editUserRoleId').value = state.roles[0].id;
+      onUserRoleSelectChange(state.roles[0].id);
+    }
+  }
+
+  openModal('userModal');
+}
+
+function onUserRoleSelectChange(roleId) {
+  const role = state.roles.find(r => r.id === Number(roleId));
+  const classGroup = document.getElementById('userClassGroup');
+  if (!role || !classGroup) return;
+
+  if (role.name === 'SARDOR' || role.classScope === 'CLASS_ONLY') {
+    classGroup.style.display = 'block';
+  } else {
+    classGroup.style.display = 'block';
+  }
+}
+
+async function saveUserFromModal() {
+  const id = document.getElementById('editUserId').value;
+  const fullName = document.getElementById('editUserFullName').value.trim();
+  const username = document.getElementById('editUserUsername').value.trim();
+  const roleId = Number(document.getElementById('editUserRoleId').value);
+  const classCode = document.getElementById('editUserClassCode').value;
+  const phone = document.getElementById('editUserPhone') ? document.getElementById('editUserPhone').value.trim() : null;
+  const telegram = document.getElementById('editUserTelegram').value.trim();
+
+  if (!fullName || !username) {
+    showToast('⚠️ Iltimos, ism va username maydonlarini to\'ldiring');
+    return;
+  }
+
+  const payload = {
+    id: id ? Number(id) : null,
+    fullName: fullName,
+    username: username,
+    roleId: roleId,
+    classCode: classCode || null,
+    phone: phone || null,
+    telegramContact: telegram || null,
+    active: true
+  };
+
+  try {
+    const res = await fetch('/api/roles/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (res.ok) {
+      closeModal('userModal');
+      showToast('✅ A\'zo muvaffaqiyatli saqlandi');
+      fetchAllData();
+    } else {
+      showToast('⚠️ Saqlashda xatolik yuz berdi');
+    }
+  } catch (err) {
+    showToast('⚠️ Xatolik yuz berdi');
+  }
+}
+
+async function deleteSystemUser(id) {
+  if (!confirm('Haqiqatan ham ushbu a\'zoni o\'chirmoqchimisiz?')) return;
+  try {
+    const res = await fetch(`/api/roles/users/${id}`, { method: 'DELETE' });
+    if (res.ok) {
+      showToast('✅ A\'zo o\'chirildi');
+      fetchAllData();
+    } else {
+      showToast('⚠️ O\'chirishda xatolik');
+    }
+  } catch (err) {
+    showToast('⚠️ Xatolik');
+  }
+}
+
+// ================= CABINET & MINISTRIES =================
+function getCabinetBadgeClass(roleName) {
+  if (roleName === 'PREZIDENT') return 'badge-gold';
+  if (roleName === 'BOSH_VAZIR') return 'badge-purple';
+  if (roleName === 'VAZIR_IT') return 'badge-purple';
+  if (roleName === 'VAZIR_EKOLOGIYA') return 'badge-green';
+  if (roleName === 'VAZIR_SPORT') return 'badge-orange';
+  return '';
+}
+
+function getMinistryCatalogCategory(roleName) {
+  if (roleName === 'VAZIR_TALIM') return 'TALIM';
+  if (roleName === 'VAZIR_IT' || roleName === 'ANALITIK') return 'SERTIFIKAT';
+  if (roleName === 'VAZIR_SPORT' || roleName === 'VAZIR_ICHKI_TASHQI') return 'TADBIR';
+  if (roleName === 'PREZIDENT' || roleName === 'BOSH_VAZIR' || roleName === 'MASLAXATCHI_STRATEGIYA') return 'VAZIRLIK';
+  return 'ALL';
+}
+
+function renderCabinetGrid() {
+  const grid = document.getElementById('cabinetCardsGrid');
+  if (!grid || !state.cabinet) return;
+
+  if (state.cabinet.length === 0) {
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:var(--muted);">Prezidentlik tarkibi ma\'lumotlari yuklanmoqda...</div>';
+    return;
+  }
+
+  grid.innerHTML = state.cabinet.map(mem => {
+    const badgeClass = getCabinetBadgeClass(mem.roleName);
+    const cat = getMinistryCatalogCategory(mem.roleName);
+    const tgLink = mem.telegramContact && mem.telegramContact.startsWith('@') 
+      ? `https://t.me/${mem.telegramContact.substring(1)}` 
+      : null;
+
+    return `
+      <div class="cabinet-card">
+        <div>
+          <div class="cabinet-card-head">
+            <span class="minister-title-badge ${badgeClass}">${escapeHtml(mem.roleDisplayName || mem.roleName)}</span>
+            <span class="tag tag-green" style="font-size:11px;">Faol</span>
+          </div>
+
+          <h3 class="minister-name">${escapeHtml(mem.fullName)}</h3>
+          <div style="font-size:12.5px; font-weight:600; color:var(--text); margin-bottom:4px;">
+            ${escapeHtml(mem.ministryTitle || '')}
+          </div>
+          <p class="minister-role-desc">${escapeHtml(mem.responsibilities || '')}</p>
+
+          <div class="minister-contacts">
+            <div class="minister-contact-item">
+              <b>Telefon:</b>
+              <a href="tel:${escapeHtml(mem.phone || '')}">${escapeHtml(mem.phone || '-')}</a>
+            </div>
+            <div class="minister-contact-item">
+              <b>Telegram:</b>
+              ${tgLink ? `<a href="${tgLink}" target="_blank">${escapeHtml(mem.telegramContact)}</a>` : `<span>${escapeHtml(mem.telegramContact || '-')}</span>`}
+            </div>
+            <div class="minister-contact-item">
+              <b>Biriktirilgan sinf:</b>
+              <span>${mem.classCode ? `<b>${escapeHtml(mem.classCode)}</b>` : 'Butun maktab'}</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="minister-actions">
+          <button class="btn small primary" style="flex:1;" onclick="openMinistryReports('${cat}')">
+            Tahliliy hisobotlar
+          </button>
+          ${tgLink ? `<a class="btn small" href="${tgLink}" target="_blank" style="text-decoration:none;">Bog'lanish</a>` : ''}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function openMinistryReports(category) {
+  // Switch to catalog tab
+  const catBtn = document.querySelector('.tb-pills button[data-tab="catalog"]');
+  if (catBtn) catBtn.click();
+  setCatalogFilter(category);
+}
+
+// ================= 50 STRATEGIC REPORTS CATALOG =================
+function renderReportCatalog() {
+  const container = document.getElementById('reportCatalogList');
+  if (!container || !state.reportCatalog) return;
+
+  let list = state.reportCatalog;
+
+  // Filter by category
+  if (state.catalogFilter && state.catalogFilter !== 'ALL') {
+    list = list.filter(r => r.category === state.catalogFilter);
+  }
+
+  // Filter by search query
+  if (state.catalogSearch && state.catalogSearch.trim() !== '') {
+    const q = state.catalogSearch.toLowerCase().trim();
+    list = list.filter(r => 
+      (r.code && r.code.toLowerCase().includes(q)) ||
+      (r.title && r.title.toLowerCase().includes(q)) ||
+      (r.description && r.description.toLowerCase().includes(q)) ||
+      (r.responsible && r.responsible.toLowerCase().includes(q))
+    );
+  }
+
+  if (list.length === 0) {
+    container.innerHTML = '<div style="text-align:center; padding:40px; color:var(--muted);">Qidiruv bo\'yicha hisobot topilmadi.</div>';
+    return;
+  }
+
+  container.innerHTML = list.map(rep => {
+    const indicatorsHtml = (rep.indicators || []).map(ind => `
+      <span style="font-size:11px; background:rgba(255,255,255,0.05); border:1px solid var(--border); padding:2px 6px; border-radius:4px; color:var(--muted);">
+        ${escapeHtml(ind)}
+      </span>
+    `).join('');
+
+    return `
+      <div class="catalog-item-card">
+        <div class="catalog-item-main">
+          <div class="catalog-item-head">
+            <span class="rep-code-tag">${escapeHtml(rep.code)}</span>
+            <h4 class="catalog-item-title">${escapeHtml(rep.title)}</h4>
+            <span class="tag" style="font-size:11px;">${escapeHtml(rep.categoryName || rep.category)}</span>
+          </div>
+          <p class="catalog-item-desc">${escapeHtml(rep.description)}</p>
+          <div class="catalog-item-meta">
+            <span>Mas'ul: <b>${escapeHtml(rep.responsible)}</b></span>
+            <div style="display:inline-flex; gap:4px; flex-wrap:wrap;">
+              ${indicatorsHtml}
+            </div>
+          </div>
+        </div>
+
+        <div class="catalog-item-actions">
+          <button class="btn small" onclick="openReportPreview('${rep.code}')" style="margin-right:4px;">
+            Ko'rish
+          </button>
+          <div style="display:flex; gap:4px;">
+            <button class="fmt-badge-btn" title="Excel formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'xlsx')">XLSX</button>
+            <button class="fmt-badge-btn" title="Word formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'docx')">DOCX</button>
+            <button class="fmt-badge-btn" title="PDF formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'pdf')">PDF</button>
+            <button class="fmt-badge-btn" title="CSV formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'csv')">CSV</button>
+            <button class="fmt-badge-btn" title="JSON formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'json')">JSON</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function filterReportCatalog() {
+  const input = document.getElementById('catalogSearchInput');
+  state.catalogSearch = input ? input.value : '';
+  renderReportCatalog();
+}
+
+function setCatalogFilter(cat) {
+  state.catalogFilter = cat;
+  const pills = document.querySelectorAll('#catalogCategoryPills .pill-btn');
+  pills.forEach(p => {
+    if (p.getAttribute('onclick') && p.getAttribute('onclick').includes(`'${cat}'`)) {
+      p.classList.add('active');
+    } else {
+      p.classList.remove('active');
+    }
+  });
+  renderReportCatalog();
+}
+
+async function downloadCatalogReport(code, fmt) {
+  const rep = state.reportCatalog.find(r => r.code === code);
+  const title = rep ? rep.title : 'hisobot';
+  showToast(`Yuklab olinmoqda: ${code} (${fmt.toUpperCase()})...`);
+
+  try {
+    const res = await fetch('/api/reports/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reportCode: code,
+        reportTitle: title,
+        format: fmt,
+        scope: rep ? rep.targetScope : 'school'
+      })
+    });
+    if (!res.ok) throw new Error('Eksport xatosi');
+
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `sergeli_tim_${code}_${Date.now()}.${fmt}`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+    showToast(`✅ ${code} muvaffaqiyatli yuklab olindi!`);
+  } catch (err) {
+    showToast('⚠️ Hisobotni yuklab olishda xatolik yuz berdi');
+  }
+}
+
+async function openReportPreview(code) {
+  try {
+    const res = await fetch(`/api/reports/preview/${code}`);
+    if (!res.ok) throw new Error();
+    const data = await res.json();
+
+    document.getElementById('prevModalCode').textContent = data.code || code;
+    document.getElementById('prevModalTitle').textContent = data.title || '';
+    document.getElementById('prevModalDesc').textContent = data.description || '';
+    document.getElementById('prevModalSignatory').textContent = `Mas'ul: ${data.responsible || 'Rahbariyat'}`;
+
+    // Stats
+    const statsGrid = document.getElementById('prevModalStatsGrid');
+    const s = data.stats || {};
+    const thead = document.getElementById('prevModalTableHead');
+
+    if (s.isEvent) {
+      statsGrid.innerHTML = `
+        <div class="preview-stat-box"><span class="val">${s.totalEvents || 0}</span><span class="lbl">Jami tadbirlar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.totalRegistered || 0}</span><span class="lbl">Ro'yxatdagilar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.attendedCount || 0}</span><span class="lbl">Qatnashganlar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.attendanceRate || '0'}%</span><span class="lbl">Davomat ko'rsatkichi</span></div>
+        <div class="preview-stat-box"><span class="val">${s.participatingClassesCount || 0} ta</span><span class="lbl">Ishtirok etgan sinflar</span></div>
+        <div class="preview-stat-box"><span class="val">${escapeHtml(s.eventDate || '-')}</span><span class="lbl">O'tkazilgan sana</span></div>
+      `;
+
+      if (thead) {
+        thead.innerHTML = `
+          <th>№</th>
+          <th>O'quvchi (F.I.SH.)</th>
+          <th>Sinf</th>
+          <th>Tadbirdagi roli</th>
+          <th>Davomat holati</th>
+        `;
+      }
+    } else {
+      statsGrid.innerHTML = `
+        <div class="preview-stat-box"><span class="val">${s.totalStudents || 0}</span><span class="lbl">Jami o'quvchilar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.totalCerts || 0}</span><span class="lbl">Sertifikatlar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.avgChsb || '0.0'}</span><span class="lbl">O'rtacha CHSB</span></div>
+        <div class="preview-stat-box"><span class="val">${s.avgFinal || '0.0'}</span><span class="lbl">Yakuniy ball</span></div>
+        <div class="preview-stat-box"><span class="val">${s.honorsCount || 0}</span><span class="lbl">A'lochilar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.atRiskCount || 0}</span><span class="lbl">Qarzdorlar (&lt;60)</span></div>
+      `;
+
+      if (thead) {
+        thead.innerHTML = `
+          <th>F.I.SH.</th>
+          <th>Sinf</th>
+          <th>Sertifikatlar</th>
+          <th>CHSB (maks 40)</th>
+          <th>Yakuniy ball (maks 100)</th>
+          <th>Telefon</th>
+        `;
+      }
+    }
+
+    // Indicators
+    const indWrap = document.getElementById('prevModalIndicators');
+    const indicators = data.indicators || [];
+    indWrap.innerHTML = indicators.map(ind => `
+      <span class="tag" style="background:rgba(0,113,227,0.12); color:#0071e3; border:1px solid rgba(0,113,227,0.25);">${escapeHtml(ind)}</span>
+    `).join('');
+
+    // Table rows
+    const tbody = document.getElementById('prevModalTableBody');
+    const rows = data.previewRows || [];
+    if (rows.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">Ma\'lumotlar mavjud emas</td></tr>';
+    } else {
+      if (s.isEvent) {
+        tbody.innerHTML = rows.map((r, idx) => `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><b>${escapeHtml(r.fullName || '-')}</b></td>
+            <td><span class="tag tag-blue">${escapeHtml(r.classCode || '-')}</span></td>
+            <td>${escapeHtml(r.roleOrResult || 'Ishtirokchi')}</td>
+            <td><span class="tag ${r.attendance === 'Qatnashdi' ? 'tag-green' : 'tag-red'}">${escapeHtml(r.attendance || '-')}</span></td>
+          </tr>
+        `).join('');
+      } else {
+        tbody.innerHTML = rows.map(r => `
+          <tr>
+            <td><b>${escapeHtml(r.fullName)}</b></td>
+            <td><b>${escapeHtml(r.classCode)}</b></td>
+            <td><span class="tag tag-green">${r.certCount || 0} ta</span></td>
+            <td><b>${r.avgChsb || '0.0'}</b></td>
+            <td><b>${r.avgFinal || '0.0'}</b></td>
+            <td>${escapeHtml(r.phone || '-')}</td>
+          </tr>
+        `).join('');
+      }
+    }
+
+    // Export btns
+    const btns = document.getElementById('prevModalExportBtns');
+    btns.innerHTML = ['xlsx', 'docx', 'pdf', 'csv', 'json'].map(fmt => `
+      <button class="fmt-badge-btn" onclick="downloadCatalogReport('${code}', '${fmt}')">${fmt.toUpperCase()}</button>
+    `).join('');
+
+    openModal('reportPreviewModal');
+  } catch (err) {
+    showToast('⚠️ Dastlabki ko\'rish ma\'lumotlarini yuklashda xatolik');
+  }
+}
+
+// ================= MODAL HELPERS =================
+function openModal(id) {
+  document.getElementById(id).classList.add('open');
+}
+
+function closeModal(id) {
+  document.getElementById(id).classList.remove('open');
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toastMessage');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}

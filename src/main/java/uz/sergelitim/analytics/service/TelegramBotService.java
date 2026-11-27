@@ -1,0 +1,1129 @@
+package uz.sergelitim.analytics.service;
+
+import com.pengrad.telegrambot.TelegramBot;
+import com.pengrad.telegrambot.UpdatesListener;
+import com.pengrad.telegrambot.model.CallbackQuery;
+import com.pengrad.telegrambot.model.Document;
+import com.pengrad.telegrambot.model.File;
+import com.pengrad.telegrambot.model.PhotoSize;
+import com.pengrad.telegrambot.model.Update;
+import com.pengrad.telegrambot.model.request.*;
+import com.pengrad.telegrambot.request.AnswerCallbackQuery;
+import com.pengrad.telegrambot.request.GetFile;
+import com.pengrad.telegrambot.request.SendMessage;
+import com.pengrad.telegrambot.request.SendPhoto;
+import com.pengrad.telegrambot.response.GetFileResponse;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import uz.sergelitim.analytics.model.Certificate;
+import uz.sergelitim.analytics.model.SchoolClass;
+import uz.sergelitim.analytics.model.Student;
+import uz.sergelitim.analytics.util.FuzzyMatcher;
+
+import jakarta.annotation.PostConstruct;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.URL;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+
+@Service
+public class TelegramBotService {
+
+    @Value("${telegram.bot.token}")
+    private String botToken;
+
+    @Value("${telegram.bot.username}")
+    private String botUsername;
+
+    @Value("${app.upload.dir:uploads}")
+    private String uploadDir;
+
+    private final ClassService classService;
+    private final StudentService studentService;
+    private final CertificateService certificateService;
+
+    private TelegramBot bot;
+
+    // Session state for interactive wizard (chatId -> state)
+    private final Map<Long, UserSession> sessions = new ConcurrentHashMap<>();
+
+    // Multi-photo album buffering and sessions
+    private static class MediaGroupBuffer {
+        String mediaGroupId;
+        long chatId;
+        String sender;
+        String caption;
+        List<Update> updates = new ArrayList<>();
+        ScheduledFuture<?> debounceFuture;
+    }
+    private final ConcurrentHashMap<String, MediaGroupBuffer> mediaGroupBuffers = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+
+    public static class MultiPhotoSession {
+        public long chatId;
+        public String sender;
+        public List<String> fileUrls = new ArrayList<>();
+        public int currentIndex = 0;
+        public String mode; // "AWAIT_CHOICE", "ONE_STUDENT", "EACH_STUDENT"
+    }
+    private final Map<Long, MultiPhotoSession> multiPhotoSessions = new ConcurrentHashMap<>();
+
+    public TelegramBotService(ClassService classService,
+                              StudentService studentService,
+                              CertificateService certificateService) {
+        this.classService = classService;
+        this.studentService = studentService;
+        this.certificateService = certificateService;
+    }
+
+    public static class UserSession {
+        public String step; // AWAIT_CLASS, AWAIT_STUDENT, AWAIT_CATEGORY, AWAIT_TITLE, AWAIT_SCORE, AWAIT_PHOTO, AWAIT_STUDENT_PHOTO
+        public SchoolClass schoolClass;
+        public Student student;
+        public String category;
+        public String title;
+        public String score;
+        public String mode; // "CERT" or "STUDENT_PHOTO"
+    }
+
+    @PostConstruct
+    public void start() {
+        if (botToken == null || botToken.isBlank()) {
+            System.err.println("Telegram bot token is not configured.");
+            return;
+        }
+
+        try {
+            bot = new TelegramBot(botToken);
+            bot.setUpdatesListener(updates -> {
+                for (Update u : updates) {
+                    try {
+                        handleUpdate(u);
+                    } catch (Exception e) {
+                        e.printStackTrace();
+                    }
+                }
+                return UpdatesListener.CONFIRMED_UPDATES_ALL;
+            }, e -> {
+                System.err.println("Telegram bot update listener error: " + e.getMessage());
+            });
+            System.out.println("Telegram Bot @" + botUsername + " successfully started!");
+        } catch (Exception e) {
+            System.err.println("Could not start Telegram bot: " + e.getMessage());
+        }
+    }
+
+    private void handleUpdate(Update u) {
+        if (u.callbackQuery() != null) {
+            handleCallbackQuery(u.callbackQuery());
+            return;
+        }
+
+        if (u.message() == null) return;
+        long chatId = u.message().chat().id();
+        String text = u.message().text();
+        String caption = u.message().caption();
+        String sender = u.message().from().username() != null ? "@" + u.message().from().username() : u.message().from().firstName();
+
+        // 1. Check for command /start or /help
+        if (text != null && text.startsWith("/start")) {
+            sendWelcome(chatId);
+            return;
+        }
+        if (text != null && text.startsWith("/help")) {
+            sendHelp(chatId);
+            return;
+        }
+
+        // 2. Menu buttons handling
+        if (text != null) {
+            switch (text) {
+                case "📑 Sertifikat yuborish" -> {
+                    startCertWizard(chatId);
+                    return;
+                }
+                case "👤 O'quvchi rasmini yuklash" -> {
+                    startPhotoWizard(chatId);
+                    return;
+                }
+                case "📊 Sinfim statistikasi" -> {
+                    sendClassSelectMenu(chatId);
+                    return;
+                }
+                case "🏆 Top o'quvchilar" -> {
+                    sendTopStudents(chatId);
+                    return;
+                }
+                case "ℹ️ Yordam" -> {
+                    sendHelp(chatId);
+                    return;
+                }
+                case "❌ Bekor qilish" -> {
+                    sessions.remove(chatId);
+                    multiPhotoSessions.remove(chatId);
+                    bot.execute(new SendMessage(chatId, "Jarayon bekor qilindi.").replyMarkup(getMainMenuKeyboard()));
+                    return;
+                }
+            }
+        }
+
+        // 3. MediaGroup (Album) detection: user sent multiple photos at once
+        if (u.message().mediaGroupId() != null) {
+            handleMediaGroupUpdate(u, chatId, sender);
+            return;
+        }
+
+        // 4. Multi-photo active session handling (when user responds to multi-photo prompts)
+        MultiPhotoSession multiSession = multiPhotoSessions.get(chatId);
+        if (multiSession != null && text != null) {
+            handleMultiPhotoStep(chatId, text, multiSession, sender);
+            return;
+        }
+
+        // 5. Fast Unified submission format: /cert, /certs or caption with /cert
+        String msgContent = text != null ? text : caption;
+        if (msgContent != null && (msgContent.toLowerCase().startsWith("/cert") || msgContent.toLowerCase().contains("sinf:"))) {
+            handleFastCertSubmission(chatId, msgContent, u, sender);
+            return;
+        }
+
+        // 6. Fast Photo submission format: /photo 9-b Samira (with photo attached)
+        if (msgContent != null && msgContent.toLowerCase().startsWith("/photo") && u.message().photo() != null) {
+            handleFastPhotoSubmission(chatId, msgContent, u);
+            return;
+        }
+
+        // 7. Interactive Wizard Session
+        UserSession session = sessions.get(chatId);
+        if (session != null) {
+            handleWizardStep(chatId, text, u, session, sender);
+            return;
+        }
+
+        // 8. Single photo sent without caption and without active session
+        if (u.message().photo() != null) {
+            String fileUrl = downloadPhotoOrDoc(u);
+            if (fileUrl != null) {
+                MultiPhotoSession ms = new MultiPhotoSession();
+                ms.chatId = chatId;
+                ms.sender = sender;
+                ms.fileUrls = new ArrayList<>(List.of(fileUrl));
+                ms.mode = "ONE_STUDENT";
+                multiPhotoSessions.put(chatId, ms);
+
+                String prompt = "📸 Sertifikat rasmi qabul qilindi!\n\n📌 Ushbu sertifikat qaysi sinf va o'quvchiga tegishli?\nMasalan: `9-B Samira Sanjarova - IELTS 7.5`";
+                bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
+                return;
+            }
+        }
+
+        // If nothing matched, only send guide in private chat (to avoid spam in groups)
+        boolean isPrivate = u.message().chat().type() == com.pengrad.telegrambot.model.Chat.Type.Private;
+        if (isPrivate) {
+            bot.execute(new SendMessage(chatId, "Buyruq tushunilmadi. Marhamat, quyidagi tugmalardan birini tanlang yoki /help ni bosing:")
+                    .replyMarkup(getMainMenuKeyboard()));
+        }
+    }
+
+    private void handleMediaGroupUpdate(Update u, long chatId, String sender) {
+        String mgId = u.message().mediaGroupId();
+        MediaGroupBuffer buf = mediaGroupBuffers.computeIfAbsent(mgId, id -> {
+            MediaGroupBuffer b = new MediaGroupBuffer();
+            b.mediaGroupId = id;
+            b.chatId = chatId;
+            b.sender = sender;
+            return b;
+        });
+
+        synchronized (buf) {
+            buf.updates.add(u);
+            if (u.message().caption() != null && !u.message().caption().isBlank()) {
+                buf.caption = u.message().caption();
+            }
+            if (buf.debounceFuture != null) {
+                buf.debounceFuture.cancel(false);
+            }
+            buf.debounceFuture = scheduler.schedule(() -> processMediaGroup(buf), 900, TimeUnit.MILLISECONDS);
+        }
+    }
+
+    private void processMediaGroup(MediaGroupBuffer buf) {
+        try {
+            mediaGroupBuffers.remove(buf.mediaGroupId);
+
+            List<String> fileUrls = new ArrayList<>();
+            for (Update up : buf.updates) {
+                String f = downloadPhotoOrDoc(up);
+                if (f != null) fileUrls.add(f);
+            }
+
+            if (fileUrls.isEmpty()) return;
+
+            // 1. If caption was provided
+            if (buf.caption != null && !buf.caption.isBlank()) {
+                String caption = buf.caption.trim();
+                if (caption.toLowerCase().startsWith("/certs ") || (caption.toLowerCase().startsWith("/cert ") && caption.contains("\n"))) {
+                    String[] lines = caption.split("\n");
+                    handleBatchCertSubmission(buf.chatId, lines, fileUrls, buf.sender);
+                    return;
+                } else if (caption.toLowerCase().startsWith("/cert") || caption.toLowerCase().contains("sinf:")) {
+                    handleFastCertSubmission(buf.chatId, caption, fileUrls, buf.sender);
+                    return;
+                } else {
+                    // Caption has something like "9-B Samira Sanjarova"
+                    saveAllCertsToOneStudent(buf.chatId, caption, fileUrls, buf.sender);
+                    return;
+                }
+            }
+
+            // 2. If NO caption was provided (album dropped directly)
+            MultiPhotoSession ms = new MultiPhotoSession();
+            ms.chatId = buf.chatId;
+            ms.sender = buf.sender;
+            ms.fileUrls = fileUrls;
+            ms.mode = "AWAIT_CHOICE";
+            multiPhotoSessions.put(buf.chatId, ms);
+
+            InlineKeyboardMarkup ikm = new InlineKeyboardMarkup(
+                    new InlineKeyboardButton("👤 Bitta o'quvchiga").callbackData("album_one_student"),
+                    new InlineKeyboardButton("👥 Har xil o'quvchilarga").callbackData("album_multi_students")
+            );
+
+            String prompt = String.format("""
+                📸 Siz bir vaqtda **%d ta** sertifikat rasmini yubordingiz!
+                
+                Ushbu sertifikatlarni qanday saqlaymiz?
+                """, fileUrls.size());
+            bot.execute(new SendMessage(buf.chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(ikm));
+
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
+    }
+
+    private void handleCallbackQuery(CallbackQuery cb) {
+        long chatId = cb.message().chat().id();
+        String data = cb.data();
+        bot.execute(new AnswerCallbackQuery(cb.id()));
+
+        MultiPhotoSession ms = multiPhotoSessions.get(chatId);
+        if (ms == null) {
+            bot.execute(new SendMessage(chatId, "⚠️ Sessiya vaqti tugagan. Rasmlarni qaytadan yuboring."));
+            return;
+        }
+
+        if ("album_one_student".equals(data)) {
+            ms.mode = "ONE_STUDENT";
+            String prompt = String.format("📌 Ushbu barcha **%d ta** sertifikat qaysi sinf va o'quvchiga tegishli?\nMasalan: `9-B Samira Sanjarova`", ms.fileUrls.size());
+            bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
+        } else if ("album_multi_students".equals(data)) {
+            ms.mode = "EACH_STUDENT";
+            ms.currentIndex = 0;
+            askNextPhotoInQueue(chatId, ms);
+        }
+    }
+
+    private void askNextPhotoInQueue(long chatId, MultiPhotoSession ms) {
+        if (ms.currentIndex >= ms.fileUrls.size()) {
+            bot.execute(new SendMessage(chatId, "🎉 Barcha " + ms.fileUrls.size() + " ta sertifikat muvaffaqiyatli saqlandi va saytga joylandi!")
+                    .replyMarkup(getMainMenuKeyboard()));
+            multiPhotoSessions.remove(chatId);
+            return;
+        }
+
+        String fileUrl = ms.fileUrls.get(ms.currentIndex);
+        String prompt = String.format("📌 **%d / %d rasm**:\nUshbu sertifikat kimniki? (Sinf, o'quvchi va yo'nalish)\nMasalan: `9-B Samira Sanjarova - IELTS 7.5`",
+                (ms.currentIndex + 1), ms.fileUrls.size());
+
+        try {
+            java.io.File diskFile = getDiskFileFromUrl(fileUrl);
+            if (diskFile != null && diskFile.exists()) {
+                bot.execute(new SendPhoto(chatId, diskFile).caption(prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
+                return;
+            }
+        } catch (Exception ignored) {}
+
+        bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
+    }
+
+    private void handleMultiPhotoStep(long chatId, String text, MultiPhotoSession ms, String sender) {
+        if ("❌ Bekor qilish".equalsIgnoreCase(text.trim())) {
+            multiPhotoSessions.remove(chatId);
+            bot.execute(new SendMessage(chatId, "Jarayon bekor qilindi.").replyMarkup(getMainMenuKeyboard()));
+            return;
+        }
+
+        if ("ONE_STUDENT".equals(ms.mode)) {
+            saveAllCertsToOneStudent(chatId, text, ms.fileUrls, sender);
+            multiPhotoSessions.remove(chatId);
+        } else if ("EACH_STUDENT".equals(ms.mode)) {
+            String currentFileUrl = ms.fileUrls.get(ms.currentIndex);
+            boolean saved = saveSingleCertFromText(chatId, text, currentFileUrl, sender);
+            if (saved) {
+                ms.currentIndex++;
+                askNextPhotoInQueue(chatId, ms);
+            }
+        }
+    }
+
+    private java.io.File getDiskFileFromUrl(String fileUrl) {
+        if (fileUrl == null || fileUrl.isBlank()) return null;
+        String fileName = fileUrl.replace("/uploads/", "");
+        return new java.io.File(uploadDir, fileName);
+    }
+
+    private void sendWelcome(long chatId) {
+        String msg = """
+            👋 Assalomu alaykum!
+            
+            Bu **Sergeli TIM (sergelitim.uz)** tahliliy tizimining rasmiy Telegram boti.
+            
+            📌 Bu bot orqali sinf sardorlari o'quvchilarning:
+            • Xalqaro va respublika sertifikatlarini (IELTS, CEFR, SAT, IT va boshqalar)
+            • O'quvchining shaxsiy ishi uchun fotosuratini
+            avtomatik tarzda maktab monitoring bazasiga yuborishlari mumkin.
+            
+            Bot harflar va raqamlardagi barcha xatolarni o'zi to'g'rilab oladi (masalan, `9-Б` deb yozsangiz ham `9-02-A` deb qabul qiladi).
+            """;
+        bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+    }
+
+    private void sendHelp(long chatId) {
+        String msg = """
+            📖 **Botdan foydalanish bo'yicha qo'llanma:**
+            
+            1️⃣ **Tugmalar orqali bosqichma-bosqich yuborish:**
+            Quyidagi "📑 Sertifikat yuborish" tugmasini bosing va bot savollariga javob bering.
+            
+            2️⃣ **Yagona xabar (shablon) orqali tezkor yuborish:**
+            Sertifikat rasmini biriktirib, izohiga quyidagicha yozib yuboring:
+            
+            `/cert`
+            `Sinf: 9-B` (yoki `9-02-A`)
+            `O'quvchi: Sanjarova Samira`
+            `Sertifikat: IELTS Academic 7.5`
+            `Ball: 7.5`
+            `Tashkilot: British Council`
+            
+            3️⃣ **O'quvchiga rasm yuklash:**
+            Rasmni yuborib, izohiga:
+            `/photo 9-b Sanjarova Samira` deb yozsangiz kifoya.
+            
+            💡 *Bot xatolarni kechiradi: bosh harf, kichik harf, probellar yoki defislar muhim emas.*
+            """;
+        bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+    }
+
+    private ReplyKeyboardMarkup getMainMenuKeyboard() {
+        return new ReplyKeyboardMarkup(
+                new KeyboardButton[]{new KeyboardButton("📑 Sertifikat yuborish"), new KeyboardButton("👤 O'quvchi rasmini yuklash")},
+                new KeyboardButton[]{new KeyboardButton("📊 Sinfim statistikasi"), new KeyboardButton("🏆 Top o'quvchilar")},
+                new KeyboardButton[]{new KeyboardButton("ℹ️ Yordam")}
+        ).resizeKeyboard(true);
+    }
+
+    private ReplyKeyboardMarkup getCancelKeyboard() {
+        return new ReplyKeyboardMarkup(new KeyboardButton("❌ Bekor qilish")).resizeKeyboard(true);
+    }
+
+    private void startCertWizard(long chatId) {
+        UserSession s = new UserSession();
+        s.mode = "CERT";
+        s.step = "AWAIT_CLASS";
+        sessions.put(chatId, s);
+
+        String msg = "📌 1-qadam: Sinfni kiriting (masalan: `9-02-A`, `9-B`, `11-G`, `7-A`):";
+        bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
+    }
+
+    private void startPhotoWizard(long chatId) {
+        UserSession s = new UserSession();
+        s.mode = "STUDENT_PHOTO";
+        s.step = "AWAIT_CLASS";
+        sessions.put(chatId, s);
+
+        String msg = "👤 O'quvchi rasmini biriktirish:\n1-qadam: O'quvchi qaysi sinfda o'qiydi? (masalan: `9-B` yoki `9-02-A`):";
+        bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
+    }
+
+    private void handleWizardStep(long chatId, String text, Update u, UserSession session, String sender) {
+        List<SchoolClass> allClasses = classService.getAllClasses();
+
+        switch (session.step) {
+            case "AWAIT_CLASS" -> {
+                SchoolClass matched = FuzzyMatcher.matchClass(text, allClasses);
+                if (matched == null) {
+                    bot.execute(new SendMessage(chatId, "⚠️ Bunday sinf topilmadi. Qaytadan tekshirib kiriting (masalan: `9-B`, `11-G`, `7-01-A`):"));
+                    return;
+                }
+                session.schoolClass = matched;
+                session.step = "AWAIT_STUDENT";
+
+                List<Student> students = studentService.getStudentsByClassId(matched.getId());
+                StringBuilder sb = new StringBuilder();
+                sb.append("✅ Sinf tanlandi: **").append(matched.getCode())
+                  .append(" (").append(matched.getLegacyCode()).append(")**\n\n");
+                sb.append("📌 2-qadam: O'quvchining familiyasi va ismini kiriting:");
+
+                if (!students.isEmpty()) {
+                    sb.append("\n\n*Ushbu sinfdagi mavjud o'quvchilar:*");
+                    for (Student st : students) {
+                        sb.append("\n• ").append(st.getFullName());
+                    }
+                }
+                bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown));
+            }
+            case "AWAIT_STUDENT" -> {
+                List<Student> students = studentService.getStudentsByClassId(session.schoolClass.getId());
+                Student matched = FuzzyMatcher.matchStudent(text, students);
+
+                if (matched == null) {
+                    // Create new student in this class if not found
+                    Student newS = new Student();
+                    newS.setClassId(session.schoolClass.getId());
+                    newS.setFullName(text.trim());
+                    newS.setGender("ERKAK");
+                    matched = studentService.saveStudent(newS);
+                }
+                session.student = matched;
+
+                if ("STUDENT_PHOTO".equals(session.mode)) {
+                    session.step = "AWAIT_STUDENT_PHOTO";
+                    bot.execute(new SendMessage(chatId, "📸 Endi " + matched.getFullName() + " ning shaxsiy rasmini yuboring (fayl yoki fotosurat sifatida):"));
+                } else {
+                    session.step = "AWAIT_CATEGORY";
+                    String msg = "📌 3-qadam: Sertifikat yo'nalishini kiriting yoki tanlang:\n(IELTS, CEFR, SAT, IT, OLIMPIADA, FAN, BOSHQA)";
+                    bot.execute(new SendMessage(chatId, msg));
+                }
+            }
+            case "AWAIT_STUDENT_PHOTO" -> {
+                String photoUrl = downloadPhotoOrDoc(u);
+                if (photoUrl == null) {
+                    bot.execute(new SendMessage(chatId, "⚠️ Iltimos, o'quvchining rasmini yuboring (foto shaklida):"));
+                    return;
+                }
+                studentService.updateStudentPhoto(session.student.getId(), photoUrl);
+                sessions.remove(chatId);
+                bot.execute(new SendMessage(chatId, "✅ Rasm muvaffaqiyatli saqlandi! " + session.student.getFullName() + " ning shaxsiy kartasiga biriktirildi.")
+                        .replyMarkup(getMainMenuKeyboard()));
+            }
+            case "AWAIT_CATEGORY" -> {
+                session.category = FuzzyMatcher.matchCategory(text);
+                session.step = "AWAIT_TITLE";
+                bot.execute(new SendMessage(chatId, "📌 4-qadam: Sertifikatning to'liq nomini kiriting (masalan: `IELTS Academic`, `Front-End sertifikati`):"));
+            }
+            case "AWAIT_TITLE" -> {
+                session.title = text.trim();
+                session.step = "AWAIT_SCORE";
+                bot.execute(new SendMessage(chatId, "📌 5-qadam: Olingan ball yoki natijani kiriting (masalan: `7.5`, `1400`, `1-o'rin`, `C1`):"));
+            }
+            case "AWAIT_SCORE" -> {
+                session.score = text.trim();
+                session.step = "AWAIT_PHOTO";
+                bot.execute(new SendMessage(chatId, "📌 6-qadam: Sertifikatning rasmini yoki PDF faylini yuboring (yoki rasmsiz saqlash uchun `O'tkazib yuborish` deb yozing):"));
+            }
+            case "AWAIT_PHOTO" -> {
+                String fileUrl = "";
+                if (u.message().photo() != null || u.message().document() != null) {
+                    fileUrl = downloadPhotoOrDoc(u);
+                }
+
+                Certificate cert = new Certificate();
+                cert.setStudentId(session.student.getId());
+                cert.setCategory(session.category != null ? session.category : "BOSHQA");
+                cert.setTitle(session.title != null ? session.title : "Sertifikat");
+                cert.setScore(session.score != null ? session.score : "");
+                cert.setIssuer("Sergeli TIM");
+                cert.setIssueDate(java.time.LocalDate.now().toString());
+                cert.setFileUrl(fileUrl != null ? fileUrl : "");
+                cert.setVerified(true);
+                cert.setSubmittedBy(sender);
+
+                certificateService.saveCertificate(cert);
+                sessions.remove(chatId);
+
+                String success = String.format("""
+                    🎉 **Sertifikat muvaffaqiyatli qabul qilindi!**
+                    
+                    • **O'quvchi:** %s
+                    • **Sinf:** %s (%s)
+                    • **Yo'nalish:** %s
+                    • **Sertifikat:** %s
+                    • **Natija/Ball:** %s
+                    • **Holati:** Tasdiqlandi va saytga joylandi
+                    """,
+                    session.student.getFullName(),
+                    session.schoolClass.getCode(),
+                    session.schoolClass.getLegacyCode(),
+                    cert.getCategory(),
+                    cert.getTitle(),
+                    cert.getScore()
+                );
+                bot.execute(new SendMessage(chatId, success).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+            }
+        }
+    }
+
+    private void handleFastCertSubmission(long chatId, String text, Update u, String sender) {
+        String fileUrl = downloadPhotoOrDoc(u);
+        List<String> fileUrls = (fileUrl != null) ? List.of(fileUrl) : Collections.emptyList();
+        handleFastCertSubmission(chatId, text, fileUrls, sender);
+    }
+
+    private void handleFastCertSubmission(long chatId, String text, List<String> fileUrls, String sender) {
+        String trimmed = text.trim();
+        String[] lines = trimmed.split("\n");
+        String firstLine = lines[0].trim();
+
+        // 1. Check for batch format: /certs [sinf] or /cert [sinf] [student]
+        if (firstLine.toLowerCase().startsWith("/certs ") || (firstLine.toLowerCase().startsWith("/cert ") && lines.length > 1 && !trimmed.toLowerCase().contains("sinf:"))) {
+            handleBatchCertSubmission(chatId, lines, fileUrls, sender);
+            return;
+        }
+
+        // 2. Standard template key-value format ("Sinf: 9-B", "O'quvchi: ...", etc.)
+        Map<String, String> map = new HashMap<>();
+        List<String> extraCerts = new ArrayList<>();
+
+        for (String line : lines) {
+            int colonIdx = line.indexOf(':');
+            if (colonIdx > 0) {
+                String key = line.substring(0, colonIdx).trim().toLowerCase(Locale.ROOT);
+                String val = line.substring(colonIdx + 1).trim();
+                map.put(key, val);
+            } else if (line.trim().matches("^[0-9]+[.)\\-]\\s+.*") || line.trim().startsWith("-")) {
+                extraCerts.add(line.trim().replaceFirst("^[0-9]+[.)\\-]\\s*", "").replaceFirst("^-\\s*", ""));
+            }
+        }
+
+        String rawClass = map.getOrDefault("sinf", map.get("class"));
+        String rawStudent = map.getOrDefault("o'quvchi", map.getOrDefault("oquvchi", map.get("student")));
+        String rawCert = map.getOrDefault("sertifikat", map.getOrDefault("nomi", map.get("cert")));
+        String rawScore = map.getOrDefault("ball", map.getOrDefault("natija", map.get("score")));
+        String rawIssuer = map.getOrDefault("tashkilot", map.getOrDefault("kimdan", "Sergeli TIM"));
+
+        if (rawClass == null || rawStudent == null || (rawCert == null && extraCerts.isEmpty())) {
+            bot.execute(new SendMessage(chatId, """
+                ⚠️ **Format bo'yicha yo'riqnoma:**
+                
+                **1) Bitta sertifikat:**
+                /cert
+                Sinf: 9-B
+                O'quvchi: Samira Sanjarova
+                Sertifikat: IELTS Academic 7.5
+                Ball: 7.5
+                
+                **2) Bitta o'quvchiga bir nechta sertifikat:**
+                /cert 9-B Samira Sanjarova
+                1. IELTS Academic 7.5
+                2. SAT 1400
+                3. IT Python sertifikati
+                
+                **3) Butun sinf bo'yicha bir martada (Ommaviy):**
+                /certs 9-B
+                1. Samira Sanjarova - IELTS 7.5
+                2. Akmal Kushmuradov - SAT 1400
+                3. Dilshod Karimov - Milliy sertifikat B2
+                """).parseMode(ParseMode.Markdown));
+            return;
+        }
+
+        List<SchoolClass> classes = classService.getAllClasses();
+        SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
+        if (matchedClass == null) {
+            bot.execute(new SendMessage(chatId, "⚠️ '" + rawClass + "' nomli sinf topilmadi. Qaytadan tekshiring."));
+            return;
+        }
+
+        List<Student> students = studentService.getStudentsByClassId(matchedClass.getId());
+        Student matchedStudent = FuzzyMatcher.matchStudent(rawStudent, students);
+        if (matchedStudent == null) {
+            Student ns = new Student();
+            ns.setClassId(matchedClass.getId());
+            ns.setFullName(rawStudent);
+            ns.setGender("ERKAK");
+            matchedStudent = studentService.saveStudent(ns);
+        }
+
+        String mainFileUrl = !fileUrls.isEmpty() ? fileUrls.get(0) : "";
+
+        // If main rawCert specified, add it
+        List<Certificate> savedList = new ArrayList<>();
+        if (rawCert != null && !rawCert.isBlank()) {
+            Certificate c = new Certificate();
+            c.setStudentId(matchedStudent.getId());
+            c.setCategory(FuzzyMatcher.matchCategory(rawCert));
+            c.setTitle(rawCert);
+            c.setScore(rawScore != null ? rawScore : "-");
+            c.setIssuer(rawIssuer);
+            c.setIssueDate(java.time.LocalDate.now().toString());
+            c.setFileUrl(mainFileUrl);
+            c.setVerified(true);
+            c.setSubmittedBy(sender);
+            certificateService.saveCertificate(c);
+            savedList.add(c);
+        }
+
+        // If additional numbered certs in same message
+        for (int i = 0; i < extraCerts.size(); i++) {
+            String extra = extraCerts.get(i);
+            String cTitle = extra;
+            String cScore = "-";
+            if (extra.contains("-")) {
+                String[] p = extra.split("-", 2);
+                cTitle = p[0].trim();
+                cScore = p[1].trim();
+            }
+            int fileIdx = i + 1;
+            String extraFileUrl = (fileIdx < fileUrls.size()) ? fileUrls.get(fileIdx) : mainFileUrl;
+
+            Certificate c = new Certificate();
+            c.setStudentId(matchedStudent.getId());
+            c.setCategory(FuzzyMatcher.matchCategory(cTitle));
+            c.setTitle(cTitle);
+            c.setScore(cScore);
+            c.setIssuer(rawIssuer);
+            c.setIssueDate(java.time.LocalDate.now().toString());
+            c.setFileUrl(extraFileUrl);
+            c.setVerified(true);
+            c.setSubmittedBy(sender);
+            certificateService.saveCertificate(c);
+            savedList.add(c);
+        }
+
+        // If there were multiple files uploaded without extra cert lines, attach them as numbered certs
+        if (extraCerts.isEmpty() && fileUrls.size() > 1) {
+            for (int i = 1; i < fileUrls.size(); i++) {
+                Certificate c = new Certificate();
+                c.setStudentId(matchedStudent.getId());
+                c.setCategory(FuzzyMatcher.matchCategory(rawCert));
+                c.setTitle((rawCert != null ? rawCert : "Sertifikat") + " #" + (i + 1));
+                c.setScore(rawScore != null ? rawScore : "-");
+                c.setIssuer(rawIssuer);
+                c.setIssueDate(java.time.LocalDate.now().toString());
+                c.setFileUrl(fileUrls.get(i));
+                c.setVerified(true);
+                c.setSubmittedBy(sender);
+                certificateService.saveCertificate(c);
+                savedList.add(c);
+            }
+        }
+
+        StringBuilder reply = new StringBuilder();
+        reply.append("✅ **Qabul qilindi va tizimga qo'shildi!**\n\n");
+        reply.append("• **Sinf:** ").append(matchedClass.getCode()).append(" (").append(matchedClass.getLegacyCode()).append(")\n");
+        reply.append("• **O'quvchi:** ").append(matchedStudent.getFullName()).append("\n");
+        reply.append("• **Qo'shilgan sertifikatlar (").append(savedList.size()).append(" ta):**\n");
+        for (int i = 0; i < savedList.size(); i++) {
+            Certificate sc = savedList.get(i);
+            reply.append("  ").append(i + 1).append(". ").append(sc.getTitle()).append(" (Ball: ").append(sc.getScore()).append(")\n");
+        }
+        if (!fileUrls.isEmpty()) {
+            reply.append("• **Fayllar:** ").append(fileUrls.size()).append(" ta rasm biriktirildi\n");
+        }
+
+        bot.execute(new SendMessage(chatId, reply.toString()).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+    }
+
+    private void handleBatchCertSubmission(long chatId, String[] lines, List<String> fileUrls, String sender) {
+        String firstLine = lines[0].trim();
+
+        // Pattern 1: /certs 9-B
+        // Multiple students
+        if (firstLine.toLowerCase().startsWith("/certs ")) {
+            String rawClass = firstLine.substring(7).trim();
+            List<SchoolClass> classes = classService.getAllClasses();
+            SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
+            if (matchedClass == null) {
+                bot.execute(new SendMessage(chatId, "⚠️ '" + rawClass + "' nomli sinf topilmadi. Masalan: `/certs 9-B`"));
+                return;
+            }
+
+            List<Student> students = studentService.getStudentsByClassId(matchedClass.getId());
+            int addedCount = 0;
+            StringBuilder sb = new StringBuilder();
+            sb.append("✅ **Ommaviy sertifikatlar qabul qilindi!**\n");
+            sb.append("Sinf: **").append(matchedClass.getCode()).append("** (").append(matchedClass.getLegacyCode()).append(")\n\n");
+
+            for (int i = 1; i < lines.length; i++) {
+                String line = lines[i].trim();
+                if (line.isBlank()) continue;
+                line = line.replaceFirst("^[0-9]+[.)\\-]\\s*", "").replaceFirst("^-\\s*", "");
+
+                String studentName = "";
+                String certDetails = "";
+
+                if (line.contains(" - ")) {
+                    String[] parts = line.split(" - ", 2);
+                    studentName = parts[0].trim();
+                    certDetails = parts[1].trim();
+                } else if (line.contains(":")) {
+                    String[] parts = line.split(":", 2);
+                    studentName = parts[0].trim();
+                    certDetails = parts[1].trim();
+                } else {
+                    continue;
+                }
+
+                if (studentName.isBlank() || certDetails.isBlank()) continue;
+
+                Student matchedStudent = FuzzyMatcher.matchStudent(studentName, students);
+                if (matchedStudent == null) {
+                    Student ns = new Student();
+                    ns.setClassId(matchedClass.getId());
+                    ns.setFullName(studentName);
+                    ns.setGender("ERKAK");
+                    matchedStudent = studentService.saveStudent(ns);
+                }
+
+                String score = "-";
+                String[] words = certDetails.split("\\s+");
+                String lastWord = words[words.length - 1];
+                if (lastWord.matches("^[0-9]+(\\.[0-9]+)?$") || lastWord.matches("^[A-C][1-2]$")) {
+                    score = lastWord;
+                }
+
+                String fileUrl = (addedCount < fileUrls.size()) ? fileUrls.get(addedCount) : (!fileUrls.isEmpty() ? fileUrls.get(0) : "");
+
+                Certificate c = new Certificate();
+                c.setStudentId(matchedStudent.getId());
+                c.setCategory(FuzzyMatcher.matchCategory(certDetails));
+                c.setTitle(certDetails);
+                c.setScore(score);
+                c.setIssuer("Sergeli TIM");
+                c.setIssueDate(java.time.LocalDate.now().toString());
+                c.setFileUrl(fileUrl != null ? fileUrl : "");
+                c.setVerified(true);
+                c.setSubmittedBy(sender);
+                certificateService.saveCertificate(c);
+
+                addedCount++;
+                sb.append(addedCount).append(". **").append(matchedStudent.getFullName()).append("** — ")
+                        .append(certDetails).append("\n");
+            }
+
+            if (addedCount == 0) {
+                bot.execute(new SendMessage(chatId, "⚠️ Hech qanday o'quvchi ma'lumoti aniqlanmadi. Har bir qatorda `O'quvchi ismi - Sertifikat nomi` ko'rinishida yozing."));
+                return;
+            }
+
+            bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+            return;
+        }
+
+        // Pattern 2: /cert 9-B Samira Sanjarova
+        // Multiple certs for this one student
+        if (firstLine.toLowerCase().startsWith("/cert ")) {
+            String[] headerParts = firstLine.split("\\s+", 3);
+            if (headerParts.length < 3) {
+                bot.execute(new SendMessage(chatId, "⚠️ Foydalanish: `/cert [sinf] [o'quvchi ismi]` va pastdan sertifikatlar ro'yxatini yozing."));
+                return;
+            }
+
+            String rawClass = headerParts[1];
+            String rawStudent = headerParts[2];
+
+            List<SchoolClass> classes = classService.getAllClasses();
+            SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
+            if (matchedClass == null) {
+                bot.execute(new SendMessage(chatId, "⚠️ '" + rawClass + "' nomli sinf topilmadi."));
+                return;
+            }
+
+            List<Student> students = studentService.getStudentsByClassId(matchedClass.getId());
+            Student matchedStudent = FuzzyMatcher.matchStudent(rawStudent, students);
+            if (matchedStudent == null) {
+                Student ns = new Student();
+                ns.setClassId(matchedClass.getId());
+                ns.setFullName(rawStudent);
+                ns.setGender("ERKAK");
+                matchedStudent = studentService.saveStudent(ns);
+            }
+
+            int count = 0;
+            StringBuilder sb = new StringBuilder();
+            sb.append("✅ **O'quvchiga sertifikatlar biriktirildi!**\n");
+            sb.append("O'quvchi: **").append(matchedStudent.getFullName()).append("** (").append(matchedClass.getCode()).append(")\n\n");
+
+            for (int i = 1; i < lines.length; i++) {
+                String certLine = lines[i].trim().replaceFirst("^[0-9]+[.)\\-]\\s*", "").replaceFirst("^-\\s*", "");
+                if (certLine.isBlank()) continue;
+
+                String score = "-";
+                String[] words = certLine.split("\\s+");
+                String lastWord = words[words.length - 1];
+                if (lastWord.matches("^[0-9]+(\\.[0-9]+)?$") || lastWord.matches("^[A-C][1-2]$")) {
+                    score = lastWord;
+                }
+
+                String fileUrl = (count < fileUrls.size()) ? fileUrls.get(count) : (!fileUrls.isEmpty() ? fileUrls.get(0) : "");
+
+                Certificate c = new Certificate();
+                c.setStudentId(matchedStudent.getId());
+                c.setCategory(FuzzyMatcher.matchCategory(certLine));
+                c.setTitle(certLine);
+                c.setScore(score);
+                c.setIssuer("Sergeli TIM");
+                c.setIssueDate(java.time.LocalDate.now().toString());
+                c.setFileUrl(fileUrl != null ? fileUrl : "");
+                c.setVerified(true);
+                c.setSubmittedBy(sender);
+                certificateService.saveCertificate(c);
+
+                count++;
+                sb.append(count).append(". ").append(certLine).append("\n");
+            }
+
+            bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+        }
+    }
+
+    private boolean saveSingleCertFromText(long chatId, String text, String fileUrl, String sender) {
+        try {
+            String cleaned = text.trim();
+            String studentPart = cleaned;
+            String certPart = "";
+
+            if (cleaned.contains(" - ")) {
+                String[] p = cleaned.split(" - ", 2);
+                studentPart = p[0].trim();
+                certPart = p[1].trim();
+            } else if (cleaned.contains(":")) {
+                String[] p = cleaned.split(":", 2);
+                studentPart = p[0].trim();
+                certPart = p[1].trim();
+            }
+
+            String[] sWords = studentPart.split("\\s+", 2);
+            if (sWords.length < 2) {
+                bot.execute(new SendMessage(chatId, "⚠️ Iltimos, sinf va o'quvchi ismini to'liq kiriting.\nMasalan: `9-B Samira Sanjarova - IELTS 7.5`"));
+                return false;
+            }
+
+            String rawClass = sWords[0];
+            String rawStudent = sWords[1];
+
+            List<SchoolClass> classes = classService.getAllClasses();
+            SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
+            if (matchedClass == null) {
+                bot.execute(new SendMessage(chatId, "⚠️ '" + rawClass + "' nomli sinf topilmadi. Qaytadan tekshiring."));
+                return false;
+            }
+
+            List<Student> students = studentService.getStudentsByClassId(matchedClass.getId());
+            Student matchedStudent = FuzzyMatcher.matchStudent(rawStudent, students);
+            if (matchedStudent == null) {
+                Student ns = new Student();
+                ns.setClassId(matchedClass.getId());
+                ns.setFullName(rawStudent);
+                ns.setGender("ERKAK");
+                matchedStudent = studentService.saveStudent(ns);
+            }
+
+            String rawCert = "Sertifikat";
+            String rawScore = "-";
+            if (!certPart.isBlank()) {
+                rawCert = certPart;
+                String[] cWords = certPart.split("\\s+");
+                String last = cWords[cWords.length - 1];
+                if (last.matches("^[0-9]+(\\.[0-9]+)?$") || last.matches("^[A-C][1-2]$")) {
+                    rawScore = last;
+                }
+            }
+
+            Certificate c = new Certificate();
+            c.setStudentId(matchedStudent.getId());
+            c.setCategory(FuzzyMatcher.matchCategory(rawCert));
+            c.setTitle(rawCert);
+            c.setScore(rawScore);
+            c.setIssuer("Sergeli TIM");
+            c.setIssueDate(java.time.LocalDate.now().toString());
+            c.setFileUrl(fileUrl != null ? fileUrl : "");
+            c.setVerified(true);
+            c.setSubmittedBy(sender);
+            certificateService.saveCertificate(c);
+
+            bot.execute(new SendMessage(chatId, String.format("✅ **%s** (%s) uchun **%s** saqlandi!",
+                    matchedStudent.getFullName(), matchedClass.getCode(), c.getTitle())).parseMode(ParseMode.Markdown));
+            return true;
+        } catch (Exception e) {
+            e.printStackTrace();
+            bot.execute(new SendMessage(chatId, "⚠️ Xatolik yuz berdi. Iltimos, qaytadan kiriting."));
+            return false;
+        }
+    }
+
+    private void saveAllCertsToOneStudent(long chatId, String text, List<String> fileUrls, String sender) {
+        try {
+            String cleaned = text.trim();
+            String[] words = cleaned.split("\\s+", 2);
+            if (words.length < 2) {
+                bot.execute(new SendMessage(chatId, "⚠️ Iltimos, sinf va o'quvchi ismini kiriting. Masalan: `9-B Samira Sanjarova`"));
+                return;
+            }
+            String rawClass = words[0];
+            String rawStudent = words[1];
+
+            List<SchoolClass> classes = classService.getAllClasses();
+            SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
+            if (matchedClass == null) {
+                bot.execute(new SendMessage(chatId, "⚠️ '" + rawClass + "' nomli sinf topilmadi. Qaytadan tekshiring."));
+                return;
+            }
+
+            List<Student> students = studentService.getStudentsByClassId(matchedClass.getId());
+            Student matchedStudent = FuzzyMatcher.matchStudent(rawStudent, students);
+            if (matchedStudent == null) {
+                Student ns = new Student();
+                ns.setClassId(matchedClass.getId());
+                ns.setFullName(rawStudent);
+                ns.setGender("ERKAK");
+                matchedStudent = studentService.saveStudent(ns);
+            }
+
+            for (int i = 0; i < fileUrls.size(); i++) {
+                String fUrl = fileUrls.get(i);
+                Certificate c = new Certificate();
+                c.setStudentId(matchedStudent.getId());
+                c.setCategory("BOSHQA");
+                c.setTitle("Sertifikat #" + (i + 1));
+                c.setScore("-");
+                c.setIssuer("Sergeli TIM");
+                c.setIssueDate(java.time.LocalDate.now().toString());
+                c.setFileUrl(fUrl != null ? fUrl : "");
+                c.setVerified(true);
+                c.setSubmittedBy(sender);
+                certificateService.saveCertificate(c);
+            }
+
+            String msg = String.format("""
+                🎉 **Muvaffaqiyatli saqlandi!**
+                
+                • **O'quvchi:** %s
+                • **Sinf:** %s (%s)
+                • **Biriktirilgan sertifikatlar soni:** %d ta
+                • **Holati:** Sayt va monitoring bazasiga joylandi
+                """,
+                    matchedStudent.getFullName(),
+                    matchedClass.getCode(),
+                    matchedClass.getLegacyCode(),
+                    fileUrls.size()
+            );
+            bot.execute(new SendMessage(chatId, msg).parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+        } catch (Exception e) {
+            e.printStackTrace();
+            bot.execute(new SendMessage(chatId, "⚠️ Saqlashda xatolik yuz berdi."));
+        }
+    }
+
+    private void handleFastPhotoSubmission(long chatId, String caption, Update u) {
+        String[] parts = caption.trim().split("\\s+", 3);
+        if (parts.length < 3) {
+            bot.execute(new SendMessage(chatId, "⚠️ Foydalanish: rasmni yuborib izohiga `/photo [sinf] [ism]` yozing. Masalan:\n`/photo 9-b Samira`"));
+            return;
+        }
+        String rawClass = parts[1];
+        String rawStudent = parts[2];
+
+        List<SchoolClass> classes = classService.getAllClasses();
+        SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
+        if (matchedClass == null) {
+            bot.execute(new SendMessage(chatId, "⚠️ Sinf topilmadi: " + rawClass));
+            return;
+        }
+
+        List<Student> students = studentService.getStudentsByClassId(matchedClass.getId());
+        Student matchedStudent = FuzzyMatcher.matchStudent(rawStudent, students);
+        if (matchedStudent == null) {
+            bot.execute(new SendMessage(chatId, "⚠️ " + matchedClass.getCode() + " sinfida bunday o'quvchi topilmadi: " + rawStudent));
+            return;
+        }
+
+        String photoUrl = downloadPhotoOrDoc(u);
+        if (photoUrl != null) {
+            studentService.updateStudentPhoto(matchedStudent.getId(), photoUrl);
+            bot.execute(new SendMessage(chatId, "✅ " + matchedStudent.getFullName() + " ning shaxsiy rasmi yangilandi!"));
+        } else {
+            bot.execute(new SendMessage(chatId, "⚠️ Rasm yuklanmadi."));
+        }
+    }
+
+    private void sendClassSelectMenu(long chatId) {
+        List<SchoolClass> list = classService.getAllClasses();
+        StringBuilder sb = new StringBuilder("📊 **Sinflar statistikasi:**\n\n");
+        for (SchoolClass sc : list) {
+            sb.append("• **").append(sc.getCode()).append("** (").append(sc.getLegacyCode()).append("): ")
+              .append(sc.getStudentCount()).append(" nafar o'quvchi\n");
+        }
+        sb.append("\nBatafsil ma'lumot olish uchun sinf kodini yozib yuboring (masalan: `9-B` yoki `11-04-E`).");
+        bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown));
+    }
+
+    private void sendTopStudents(long chatId) {
+        List<Student> tops = studentService.getTopStudentsByCerts(10);
+        StringBuilder sb = new StringBuilder("🏆 **Sergeli TIM — Eng ko'p sertifikatga ega o'quvchilar Top-10:**\n\n");
+        int rank = 1;
+        for (Student s : tops) {
+            sb.append(rank++).append(". **").append(s.getFullName()).append("** (")
+              .append(s.getClassCode()).append(")\n")
+              .append("   🏅 Sertifikatlar: ").append(s.getCertCount()).append(" ta | Yakuniy ball: ")
+              .append(String.format("%.1f", s.getAvgFinal())).append("\n\n");
+        }
+        bot.execute(new SendMessage(chatId, sb.toString()).parseMode(ParseMode.Markdown));
+    }
+
+    private String downloadPhotoOrDoc(Update u) {
+        try {
+            String fileId = null;
+            String fileExt = ".jpg";
+
+            if (u.message().photo() != null && u.message().photo().length > 0) {
+                PhotoSize[] photos = u.message().photo();
+                fileId = photos[photos.length - 1].fileId();
+            } else if (u.message().document() != null) {
+                Document doc = u.message().document();
+                fileId = doc.fileId();
+                if (doc.fileName() != null && doc.fileName().contains(".")) {
+                    fileExt = doc.fileName().substring(doc.fileName().lastIndexOf("."));
+                }
+            }
+
+            if (fileId == null) return null;
+
+            GetFile getFile = new GetFile(fileId);
+            GetFileResponse res = bot.execute(getFile);
+            if (!res.isOk()) return null;
+
+            File file = res.file();
+            String fullPath = bot.getFullFilePath(file);
+
+            String savedFileName = "tg_" + System.currentTimeMillis() + fileExt;
+            Path targetDir = Paths.get(uploadDir);
+            if (!Files.exists(targetDir)) Files.createDirectories(targetDir);
+
+            Path targetPath = targetDir.resolve(savedFileName);
+
+            try (InputStream in = new URL(fullPath).openStream();
+                 FileOutputStream fos = new FileOutputStream(targetPath.toFile())) {
+                byte[] buffer = new byte[8192];
+                int bytesRead;
+                while ((bytesRead = in.read(buffer)) != -1) {
+                    fos.write(buffer, 0, bytesRead);
+                }
+            }
+
+            return "/uploads/" + savedFileName;
+        } catch (Exception e) {
+            e.printStackTrace();
+            return null;
+        }
+    }
+}
