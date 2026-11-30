@@ -185,6 +185,16 @@ public class DatabaseService {
                 );
             """);
 
+            // Persistent bot user class binding (starasta class memory)
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS bot_user_classes (
+                    chat_id INTEGER PRIMARY KEY,
+                    class_code TEXT NOT NULL,
+                    telegram_username TEXT,
+                    updated_at TEXT
+                );
+            """);
+
             seedInitialData(conn);
             seedRolesAndUsers(conn);
         } catch (SQLException e) {

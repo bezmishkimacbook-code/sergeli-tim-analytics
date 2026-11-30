@@ -27,12 +27,17 @@ import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import uz.sergelitim.analytics.repository.DatabaseService;
 
 @Service
 public class TelegramBotService {
@@ -49,12 +54,14 @@ public class TelegramBotService {
     private final ClassService classService;
     private final StudentService studentService;
     private final CertificateService certificateService;
+    private final DatabaseService db;
 
     private TelegramBot bot;
 
     // Session state for interactive wizard (chatId -> state)
     private final Map<Long, UserSession> sessions = new ConcurrentHashMap<>();
     private final Map<Long, Long> lastCertPerUser = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<Long, SchoolClass> boundClassByChat = new ConcurrentHashMap<>();
 
     // Multi-photo album buffering and sessions
     private static class MediaGroupBuffer {
@@ -91,10 +98,12 @@ public class TelegramBotService {
 
     public TelegramBotService(ClassService classService,
                               StudentService studentService,
-                              CertificateService certificateService) {
+                              CertificateService certificateService,
+                              DatabaseService db) {
         this.classService = classService;
         this.studentService = studentService;
         this.certificateService = certificateService;
+        this.db = db;
     }
 
     public static class UserSession {
@@ -128,10 +137,87 @@ public class TelegramBotService {
             }, e -> {
                 System.err.println("Telegram bot update listener error: " + e.getMessage());
             });
+            loadBoundClasses();
             System.out.println("Telegram Bot @" + botUsername + " successfully started!");
         } catch (Exception e) {
             System.err.println("Could not start Telegram bot: " + e.getMessage());
         }
+    }
+
+    private void loadBoundClasses() {
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT chat_id, class_code FROM bot_user_classes")) {
+            try (ResultSet rs = ps.executeQuery()) {
+                List<SchoolClass> all = classService.getAllClasses();
+                while (rs.next()) {
+                    long cId = rs.getLong("chat_id");
+                    String code = rs.getString("class_code");
+                    SchoolClass sc = FuzzyMatcher.matchClass(code, all);
+                    if (sc != null) {
+                        boundClassByChat.put(cId, sc);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    public SchoolClass getBoundClassForUser(long chatId, String sender) {
+        SchoolClass sc = boundClassByChat.get(chatId);
+        if (sc != null) return sc;
+
+        // Auto-match by starasta telegram username from classes table
+        if (sender != null && sender.startsWith("@")) {
+            String cleanSender = sender.trim().toLowerCase(Locale.ROOT);
+            for (SchoolClass c : classService.getAllClasses()) {
+                if (c.getStarastaContact() != null) {
+                    String contact = c.getStarastaContact().trim().toLowerCase(Locale.ROOT);
+                    if (contact.equals(cleanSender)) {
+                        bindClassToUser(chatId, c, sender);
+                        return c;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private void bindClassToUser(long chatId, SchoolClass sc, String username) {
+        boundClassByChat.put(chatId, sc);
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                 "INSERT OR REPLACE INTO bot_user_classes (chat_id, class_code, telegram_username, updated_at) VALUES (?, ?, ?, ?)")) {
+            ps.setLong(1, chatId);
+            ps.setString(2, sc.getCode());
+            ps.setString(3, username != null ? username : "");
+            ps.setString(4, java.time.LocalDateTime.now().toString());
+            ps.executeUpdate();
+        } catch (Exception ignored) {}
+    }
+
+    private void sendMyClassMenu(long chatId, String sender) {
+        SchoolClass current = getBoundClassForUser(chatId, sender);
+        String header = current != null
+            ? String.format("🏫 **Mening sinfim (Starosta burchagi)**\n\n✅ Hozirda biriktirilgan sinf: **%s** (%s)\n\n💡 *Endi fotosurat tashlab, izohiga sinfni yozmasdan to'g'ridan-to'g'ri o'quvchi ismi va natijasini yozishingiz kifoya!*\n\nBoshqa sinfni tanlash uchun quyidagilardan birini bosing:", current.getCode(), current.getLegacyCode())
+            : "🏫 **Mening sinfim (Starosta burchagi)**\n\nℹ️ Sizda hali sinf belgilanmagan.\nO'z sinfingizni bir marta tanlang va keyin har gal sinf kodini yozib o'tirmasdan to'g'ridan-to'g'ri sertifikatlarni yuboring:";
+
+        List<SchoolClass> all = classService.getAllClasses();
+        Map<Integer, List<SchoolClass>> byGrade = all.stream().collect(Collectors.groupingBy(SchoolClass::getGrade));
+        List<InlineKeyboardButton[]> rows = new ArrayList<>();
+
+        for (int grade = 5; grade <= 11; grade++) {
+            List<SchoolClass> list = byGrade.get(grade);
+            if (list != null && !list.isEmpty()) {
+                List<InlineKeyboardButton> row = new ArrayList<>();
+                for (SchoolClass c : list) {
+                    String label = (current != null && current.getId().equals(c.getId())) ? "✅ " + c.getLegacyCode() : c.getLegacyCode();
+                    row.add(new InlineKeyboardButton(label).callbackData("set_my_class_" + c.getCode()));
+                }
+                rows.add(row.toArray(new InlineKeyboardButton[0]));
+            }
+        }
+
+        InlineKeyboardMarkup markup = new InlineKeyboardMarkup(rows.toArray(new InlineKeyboardButton[0][]));
+        bot.execute(new SendMessage(chatId, header).parseMode(ParseMode.Markdown).replyMarkup(markup));
     }
 
     private void handleUpdate(Update u) {
@@ -165,6 +251,10 @@ public class TelegramBotService {
                 sendClassSelectMenu(chatId);
                 return;
             }
+            if (t.equalsIgnoreCase("/myclass") || t.equalsIgnoreCase("/sinfim")) {
+                sendMyClassMenu(chatId, sender);
+                return;
+            }
             if (t.equalsIgnoreCase("/cancel_last") || t.equalsIgnoreCase("/cancel")) {
                 handleCancelLastCert(chatId);
                 return;
@@ -180,6 +270,10 @@ public class TelegramBotService {
                 }
                 case "👤 O'quvchi rasmini yuklash" -> {
                     startPhotoWizard(chatId);
+                    return;
+                }
+                case "🏫 Mening sinfim" -> {
+                    sendMyClassMenu(chatId, sender);
                     return;
                 }
                 case "📊 Sinfim statistikasi" -> {
@@ -256,21 +350,41 @@ public class TelegramBotService {
                     return;
                 }
                 pendingPhotoByChat.put(chatId, fileUrl);
-                String prompt = """
-                    📸 **Sertifikat rasmi qabul qilindi!**
+                SchoolClass bound = getBoundClassForUser(chatId, sender);
+                String prompt;
+                if (bound != null) {
+                    prompt = String.format("""
+                        📸 **Sertifikat rasmi qabul qilindi!**
 
-                    📌 Ushbu sertifikat qaysi sinf va o'quvchiga tegishli?
-                    Marhamat, ma'lumotlarni yuboring:
+                        🏫 Biriktirilgan sinfingiz: **%s** (%s)
+                        
+                        📌 Endi sinf kodini yozmasdan to'g'ridan-to'g'ri o'quvchi va natijasini yuborishingiz mumkin:
+                        `[Familiya Ism] IELTS 7.5`
+                        
+                        Yoki bir nechta o'quvchi bo'lsa:
+                        `1. [Familiya Ism] - IELTS 7.5`
+                        `2. [Familiya Ism] - SAT 1400`
+                        """, bound.getCode(), bound.getLegacyCode());
+                } else {
+                    prompt = """
+                        📸 **Sertifikat rasmi qabul qilindi!**
 
-                    **Namuna (ustun shaklida):**
-                    `/cert`
-                    `Sinf: 9-B`
-                    `O'quvchi: [O'quvchi familiyasi va ismi]`
-                    `Sertifikat: IELTS 7.5`
-                    `Ball: 7.5`
+                        📌 Ushbu sertifikat qaysi sinf va o'quvchiga tegishli?
+                        Marhamat, ma'lumotlarni yuboring:
 
-                    *(Yoki qisqa: `9-B [Familiya Ism] IELTS 7.5`)*
-                    """;
+                        **Namuna (ustun shaklida):**
+                        `/cert`
+                        `Sinf: 9-B`
+                        `O'quvchi: [Familiya Ism]`
+                        `Sertifikat: IELTS 7.5`
+                        `Ball: 7.5`
+
+                        **Yoki qisqa ko'rinishda:**
+                        `9-B [Familiya Ism] IELTS 7.5`
+
+                        💡 *Keyingi safar sinfni yozmaslik uchun pastdagi «🏫 Mening sinfim» tugmasi orqali o'z sinfingizni belgilab oling.*
+                        """;
+                }
                 bot.execute(new SendMessage(chatId, prompt).parseMode(ParseMode.Markdown).replyMarkup(getCancelKeyboard()));
                 return;
             }
@@ -373,6 +487,32 @@ public class TelegramBotService {
 
         if ("cancel_last_cert".equals(data)) {
             handleCancelLastCert(chatId);
+            return;
+        }
+
+        if (data != null && data.startsWith("set_my_class_")) {
+            String classCode = data.substring("set_my_class_".length());
+            SchoolClass matched = FuzzyMatcher.matchClass(classCode, classService.getAllClasses());
+            if (matched != null) {
+                String sender = cb.from().username() != null ? "@" + cb.from().username() : cb.from().firstName();
+                bindClassToUser(chatId, matched, sender);
+                bot.execute(new SendMessage(chatId, String.format("""
+                    ✅ **Sinfingiz muvaffaqiyatli belgilandi!**
+                    
+                    🏫 Sinf: **%s** (%s)
+                    
+                    💡 **Endi sertifikat yuborish juda oson:**
+                    Sertifikat fotosuratini biriktirib, izohiga sinfni yozmasdan to'g'ridan-to'g'ri o'quvchi ismi va natijasini yozishingiz mumkin!
+                    
+                    📌 **Yakkalik namuna:**
+                    `Jasur Karimov IELTS 7.5`
+                    
+                    👥 **Ommaviy namuna (bir nechta o'quvchi):**
+                    `1. Jasur Karimov - IELTS 7.5`
+                    `2. Malika Olimova - SAT 1400`
+                    """, matched.getCode(), matched.getLegacyCode()))
+                    .parseMode(ParseMode.Markdown).replyMarkup(getMainMenuKeyboard()));
+            }
             return;
         }
 
@@ -564,6 +704,10 @@ public class TelegramBotService {
     }
 
     public ParsedCertInfo parseCertInfo(String rawText) {
+        return parseCertInfo(rawText, null);
+    }
+
+    public ParsedCertInfo parseCertInfo(String rawText, SchoolClass fallbackClass) {
         ParsedCertInfo info = new ParsedCertInfo();
         if (rawText == null || rawText.isBlank()) {
             info.errorMsg = "Xabar matni bo'sh.";
@@ -633,8 +777,12 @@ public class TelegramBotService {
             }
 
             if (rawClass == null) {
-                info.errorMsg = "Sinf aniqlanmadi. Masalan: `9-B` yoki `9-02-A`.";
-                return info;
+                if (fallbackClass != null) {
+                    info.schoolClass = fallbackClass;
+                } else {
+                    info.errorMsg = "Sinf aniqlanmadi. Masalan: `9-B` yoki `9-02-A`.\nYoki pastdagi «🏫 Mening sinfim» tugmasi orqali sinfingizni belgilab oling.";
+                    return info;
+                }
             }
 
             // 2. Score detection: e.g. "7.5", "1400", "B2", "C1", "90", "1-o'rin"
@@ -681,28 +829,39 @@ public class TelegramBotService {
             }
         }
 
-        if (rawClass == null || rawClass.isBlank()) {
-            info.errorMsg = "Sinf aniqlanmadi.";
-            return info;
+        if (info.schoolClass == null) {
+            if (rawClass == null || rawClass.isBlank()) {
+                if (fallbackClass != null) {
+                    info.schoolClass = fallbackClass;
+                } else {
+                    info.errorMsg = "Sinf aniqlanmadi.";
+                    return info;
+                }
+            } else {
+                SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
+                if (matchedClass == null) {
+                    if (fallbackClass != null) {
+                        info.schoolClass = fallbackClass;
+                    } else {
+                        info.errorMsg = "'" + rawClass + "' nomli sinf maktab bazasidan topilmadi.";
+                        return info;
+                    }
+                } else {
+                    info.schoolClass = matchedClass;
+                }
+            }
         }
-
-        SchoolClass matchedClass = FuzzyMatcher.matchClass(rawClass, classes);
-        if (matchedClass == null) {
-            info.errorMsg = "'" + rawClass + "' nomli sinf maktab bazasidan topilmadi.";
-            return info;
-        }
-        info.schoolClass = matchedClass;
 
         if (rawStudent == null || !isValidStudentName(rawStudent)) {
             info.errorMsg = "O'quvchining haqiqiy F.I.SH. (ism va familiyasi) noto'g'ri kiritildi yoki aniqlanmadi.\nIltimos, o'quvchining haqiqiy ism va familiyasini to'liq yozing (masalan: `Jasur Karimov`).";
             return info;
         }
 
-        List<Student> students = studentService.getStudentsByClassId(matchedClass.getId());
+        List<Student> students = studentService.getStudentsByClassId(info.schoolClass.getId());
         Student matchedStudent = FuzzyMatcher.matchStudent(rawStudent, students);
         if (matchedStudent == null) {
             Student ns = new Student();
-            ns.setClassId(matchedClass.getId());
+            ns.setClassId(info.schoolClass.getId());
             ns.setFullName(rawStudent);
             ns.setGender("ERKAK");
             matchedStudent = studentService.saveStudent(ns);
@@ -789,8 +948,8 @@ public class TelegramBotService {
     private ReplyKeyboardMarkup getMainMenuKeyboard() {
         return new ReplyKeyboardMarkup(
                 new KeyboardButton[]{new KeyboardButton("📑 Sertifikat yuborish"), new KeyboardButton("👤 O'quvchi rasmini yuklash")},
-                new KeyboardButton[]{new KeyboardButton("📊 Sinfim statistikasi"), new KeyboardButton("🏆 Top o'quvchilar")},
-                new KeyboardButton[]{new KeyboardButton("ℹ️ Yordam")}
+                new KeyboardButton[]{new KeyboardButton("🏫 Mening sinfim"), new KeyboardButton("📊 Sinfim statistikasi")},
+                new KeyboardButton[]{new KeyboardButton("🏆 Top o'quvchilar"), new KeyboardButton("ℹ️ Yordam")}
         ).resizeKeyboard(true);
     }
 
@@ -984,10 +1143,11 @@ public class TelegramBotService {
         String trimmed = text.trim();
         String[] lines = trimmed.split("\n");
         String firstLine = lines[0].trim();
+        SchoolClass boundClass = getBoundClassForUser(chatId, sender);
 
         // 1. Check if single-line or standard format matches parseCertInfo
         if (lines.length == 1 || trimmed.toLowerCase().contains("sinf:") || trimmed.toLowerCase().contains("o'quvchi:")) {
-            ParsedCertInfo singleInfo = parseCertInfo(trimmed);
+            ParsedCertInfo singleInfo = parseCertInfo(trimmed, boundClass);
             if (singleInfo.valid) {
                 saveParsedCert(chatId, singleInfo, !fileUrls.isEmpty() ? fileUrls.get(0) : "", sender);
                 return;
@@ -997,6 +1157,7 @@ public class TelegramBotService {
         // 2. Check for batch format (multiple lines with /certs or list of students)
         boolean looksLikeBatch = lines.length > 1 && (
                 firstLine.toLowerCase().matches("^(?i)/certs?(@[a-zA-Z0-9_]+)?(\\s+.*|$)")
+                || boundClass != null
                 || (!trimmed.toLowerCase().contains("sinf:") && (FuzzyMatcher.matchClass(firstLine.replaceFirst("^(?i)/certs?(@[a-zA-Z0-9_]+)?\\s*", "").trim(), classService.getAllClasses()) != null || firstLine.toLowerCase().startsWith("/cert ")))
         );
 
@@ -1189,8 +1350,16 @@ public class TelegramBotService {
         }
 
         if (matchedClass == null) {
-            bot.execute(new SendMessage(chatId, "⚠️ '" + rawHeader + "' sinf nomi aniqlanmadi.\nMasalan: `/certs 9-A` yoki `/certs 9-B`").parseMode(ParseMode.Markdown));
-            return;
+            SchoolClass bound = getBoundClassForUser(chatId, sender);
+            if (bound != null) {
+                matchedClass = bound;
+                if (!firstLine.toLowerCase().startsWith("/cert")) {
+                    contentStartIndex = 0;
+                }
+            } else {
+                bot.execute(new SendMessage(chatId, "⚠️ '" + rawHeader + "' sinf nomi aniqlanmadi.\nMasalan: `/certs 9-A` yoki `/certs 9-B`\nYoki quyidagi «🏫 Mening sinfim» tugmasi orqali o'z sinfingizni bir marta belgilab oling.").parseMode(ParseMode.Markdown));
+                return;
+            }
         }
 
         // Check if header contains a specific student name after class code:
