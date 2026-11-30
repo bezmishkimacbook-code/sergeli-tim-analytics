@@ -23,7 +23,14 @@ window.fetch = async function(url, options = {}) {
 
   const response = await _origFetch(url, options);
   if (response.status === 401 && typeof url === 'string' && !url.includes('/api/auth/')) {
-    logoutAdmin();
+    const gate = document.getElementById('securityGate');
+    if (gate && gate.style.display !== 'flex') {
+      gate.style.display = 'flex';
+      gate.style.opacity = '1';
+      if (typeof showToast === 'function') {
+        showToast('⚠️ Sessiya muddati tugadi. Iltimos, qaytadan kiring.');
+      }
+    }
   }
   return response;
 };

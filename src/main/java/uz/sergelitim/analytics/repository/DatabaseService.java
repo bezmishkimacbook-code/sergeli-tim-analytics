@@ -171,6 +171,20 @@ public class DatabaseService {
                 );
             """);
 
+            // Persistent auth sessions table (survives app restarts)
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS auth_sessions (
+                    token TEXT PRIMARY KEY,
+                    user_id INTEGER NOT NULL,
+                    username TEXT NOT NULL,
+                    full_name TEXT NOT NULL,
+                    role_id INTEGER,
+                    role_name TEXT,
+                    is_admin INTEGER DEFAULT 0,
+                    expiry INTEGER NOT NULL
+                );
+            """);
+
             seedInitialData(conn);
             seedRolesAndUsers(conn);
         } catch (SQLException e) {

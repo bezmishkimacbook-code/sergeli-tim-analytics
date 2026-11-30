@@ -3,9 +3,14 @@ package uz.sergelitim.analytics.service;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import uz.sergelitim.analytics.model.SystemUser;
+import uz.sergelitim.analytics.repository.DatabaseService;
 
 import jakarta.annotation.PostConstruct;
 import java.security.SecureRandom;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Base64;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,13 +34,15 @@ public class AuthService {
     private final SecureRandom secureRandom = new SecureRandom();
 
     private final RoleService roleService;
+    private final DatabaseService db;
 
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final long BLOCK_DURATION_MS = 15 * 60 * 1000L; // 15 mins
     private static final long SESSION_DURATION_MS = 30L * 24 * 60 * 60 * 1000L; // 30 days
 
-    public AuthService(RoleService roleService) {
+    public AuthService(RoleService roleService, DatabaseService db) {
         this.roleService = roleService;
+        this.db = db;
     }
 
     @PostConstruct
@@ -45,6 +52,28 @@ public class AuthService {
             this.defaultAdminPassword = envPass.trim();
         } else {
             this.defaultAdminPassword = "MrLife2026!";
+        }
+
+        // Load non-expired sessions from SQLite database
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT * FROM auth_sessions WHERE expiry > ?")) {
+            ps.setLong(1, System.currentTimeMillis());
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    SessionInfo session = new SessionInfo(
+                        rs.getLong("user_id"),
+                        rs.getString("username"),
+                        rs.getString("full_name"),
+                        rs.getObject("role_id") != null ? rs.getLong("role_id") : null,
+                        rs.getString("role_name"),
+                        rs.getInt("is_admin") == 1,
+                        rs.getLong("expiry")
+                    );
+                    activeSessions.put(rs.getString("token"), session);
+                }
+            }
+        } catch (Exception e) {
+            System.err.println("Note: auth_sessions initialization: " + e.getMessage());
         }
     }
 
@@ -105,6 +134,22 @@ public class AuthService {
         SessionInfo session = new SessionInfo(user.getId(), user.getUsername(), user.getFullName(), user.getRoleId(), user.getRoleName(), isAdmin, expiry);
         activeSessions.put(token, session);
 
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                 "INSERT OR REPLACE INTO auth_sessions (token, user_id, username, full_name, role_id, role_name, is_admin, expiry) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
+            ps.setString(1, token);
+            ps.setLong(2, user.getId());
+            ps.setString(3, user.getUsername());
+            ps.setString(4, user.getFullName());
+            if (user.getRoleId() != null) ps.setLong(5, user.getRoleId()); else ps.setNull(5, java.sql.Types.INTEGER);
+            ps.setString(6, user.getRoleName() != null ? user.getRoleName() : "USER");
+            ps.setInt(7, isAdmin ? 1 : 0);
+            ps.setLong(8, expiry);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+
         return Map.of(
                 "token", token,
                 "isAdmin", isAdmin,
@@ -125,9 +170,37 @@ public class AuthService {
     public boolean validateToken(String token) {
         if (token == null || token.isBlank()) return false;
         SessionInfo s = activeSessions.get(token);
+        if (s == null) {
+            try (Connection conn = db.getConnection();
+                 PreparedStatement ps = conn.prepareStatement("SELECT * FROM auth_sessions WHERE token = ? AND expiry > ?")) {
+                ps.setString(1, token);
+                ps.setLong(2, System.currentTimeMillis());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        s = new SessionInfo(
+                            rs.getLong("user_id"),
+                            rs.getString("username"),
+                            rs.getString("full_name"),
+                            rs.getObject("role_id") != null ? rs.getLong("role_id") : null,
+                            rs.getString("role_name"),
+                            rs.getInt("is_admin") == 1,
+                            rs.getLong("expiry")
+                        );
+                        activeSessions.put(token, s);
+                    }
+                }
+            } catch (SQLException e) {
+                e.printStackTrace();
+            }
+        }
         if (s == null) return false;
         if (System.currentTimeMillis() > s.expiry()) {
             activeSessions.remove(token);
+            try (Connection conn = db.getConnection();
+                 PreparedStatement ps = conn.prepareStatement("DELETE FROM auth_sessions WHERE token = ?")) {
+                ps.setString(1, token);
+                ps.executeUpdate();
+            } catch (Exception ignored) {}
             return false;
         }
         return true;
@@ -146,6 +219,11 @@ public class AuthService {
     public void logout(String token) {
         if (token != null) {
             activeSessions.remove(token);
+            try (Connection conn = db.getConnection();
+                 PreparedStatement ps = conn.prepareStatement("DELETE FROM auth_sessions WHERE token = ?")) {
+                ps.setString(1, token);
+                ps.executeUpdate();
+            } catch (Exception ignored) {}
         }
     }
 
@@ -200,5 +278,10 @@ public class AuthService {
     private void cleanExpiredSessions() {
         long now = System.currentTimeMillis();
         activeSessions.entrySet().removeIf(e -> e.getValue().expiry() < now);
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement("DELETE FROM auth_sessions WHERE expiry < ?")) {
+            ps.setLong(1, now);
+            ps.executeUpdate();
+        } catch (Exception ignored) {}
     }
 }

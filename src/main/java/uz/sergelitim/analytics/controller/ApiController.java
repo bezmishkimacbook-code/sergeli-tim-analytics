@@ -333,11 +333,19 @@ public class ApiController {
                         req.setScope((String) repMeta.getOrDefault("targetScope", "school"));
                     }
                 }
-                req.setIncStudentList(true);
-                req.setIncCertificates(true);
-                req.setIncBsb(true);
-                req.setIncChsb(true);
-                req.setIncEvents(true);
+                if (!req.isIncStudentList() && !req.isIncCertificates() && !req.isIncBsb() && !req.isIncEvents()) {
+                    String cat = repMeta != null ? (String) repMeta.getOrDefault("category", "") : "";
+                    if ("CHSB".equalsIgnoreCase(cat)) {
+                        req.setIncBsb(true);
+                        req.setIncChsb(true);
+                    } else if ("SERTIFIKAT".equalsIgnoreCase(cat) || (req.getReportCode() != null && req.getReportCode().startsWith("CERT"))) {
+                        req.setIncCertificates(true);
+                    } else if ("TADBIR".equalsIgnoreCase(cat) || "SPORT".equalsIgnoreCase(cat) || "ZAKOVAT".equalsIgnoreCase(cat)) {
+                        req.setIncEvents(true);
+                    } else {
+                        req.setIncStudentList(true);
+                    }
+                }
                 req.setIncOfficialHeader(true);
                 req.setIncStarastaInfo(true);
             } else if (!req.isIncStudentList() && !req.isIncCertificates() && !req.isIncBsb() && !req.isIncEvents()) {
