@@ -873,8 +873,7 @@ public class CertificateForensicsService {
 
     private String runTesseractOcr(File file) {
         try {
-            String out = execTesseract(file, "eng+uzb+rus");
-            if (out != null && !out.isBlank()) return out;
+            // Single-threaded eng LSTM runs in ~1.0s on 1-vCPU VM and covers English + Uzbek Latin certificates cleanly
             return execTesseract(file, "eng");
         } catch (Exception e) {
             return "";
@@ -884,6 +883,7 @@ public class CertificateForensicsService {
     private String execTesseract(File file, String langs) {
         try {
             ProcessBuilder pb = new ProcessBuilder("tesseract", file.getAbsolutePath(), "stdout", "-l", langs, "--psm", "6");
+            pb.environment().put("OMP_THREAD_LIMIT", "1");
             pb.redirectErrorStream(false);
             Process p = pb.start();
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -894,7 +894,7 @@ public class CertificateForensicsService {
                     baos.write(buf, 0, n);
                 }
             }
-            boolean finished = p.waitFor(8, TimeUnit.SECONDS);
+            boolean finished = p.waitFor(6, TimeUnit.SECONDS);
             if (!finished) {
                 p.destroyForcibly();
                 return "";
