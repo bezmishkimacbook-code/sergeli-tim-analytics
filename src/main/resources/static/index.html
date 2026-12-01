@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sergeli TIM — Tahliliy Monitoring Tizimi</title>
   <link rel="icon" href="/logo.webp">
-  <link rel="stylesheet" href="/styles.css?v=2.8">
+  <link rel="stylesheet" href="/styles.css?v=3.0">
   <!-- Chart.js for beautiful analytical graphs -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -37,7 +37,10 @@
           <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
             <label style="font-size:12px; font-weight:600; color:#cbd5e1;">Maxfiy parol:</label>
           </div>
-          <input type="password" id="loginPassword" placeholder="••••••••••••" required autocomplete="current-password" style="width:100%; box-sizing:border-box; background:rgba(2,6,23,0.7); border:1px solid rgba(148,163,184,0.2); border-radius:12px; padding:12px 14px; color:#fff; font-size:14px; outline:none; transition:border-color 0.2s;">
+          <div class="pwd-wrap">
+            <input type="password" id="loginPassword" placeholder="••••••••••••" required autocomplete="current-password" style="width:100%; box-sizing:border-box; background:rgba(2,6,23,0.7); border:1px solid rgba(148,163,184,0.2); border-radius:12px; padding:12px 42px 12px 14px; color:#fff; font-size:14px; outline:none; transition:border-color 0.2s;">
+            <button type="button" class="pwd-toggle" onclick="togglePwdVisibility('loginPassword', this)" title="Parolni ko'rsatish">👁</button>
+          </div>
         </div>
 
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:22px;">
@@ -84,6 +87,12 @@
       </nav>
 
       <div class="topbar-actions">
+        <button class="btn small" onclick="openGlobalSearch()" title="Tezkor qidiruv (Ctrl+K / ⌘K)" style="padding:6px 11px;">
+          🔍 <span class="kbd-hint">⌘K</span>
+        </button>
+        <button class="btn-icon" id="btnRefreshAll" onclick="refreshPortalData()" title="Ma'lumotlarni yangilash" aria-label="Yangilash">
+          🔄
+        </button>
         <div class="role-selector-pill" id="roleSelectorPill" title="Amaldagi foydalanuvchi roli (Simulyatsiya)">
           <span class="role-dot"></span>
           <select id="roleSwitchSelect" class="role-switch-select" onchange="onRoleSwitchChange(this.value)">
@@ -120,37 +129,47 @@
         </div>
       </div>
 
+      <!-- QUICK ACTIONS BAR -->
+      <div class="quick-actions-bar">
+        <button class="qa-btn" onclick="openCertModal()">📜 + Sertifikat qo'shish</button>
+        <button class="qa-btn" onclick="openBulkCertModal()">👥 Ommaviy sertifikat</button>
+        <button class="qa-btn" onclick="openBulkStudentModal()">🎓 Ommaviy o'quvchi</button>
+        <button class="qa-btn" onclick="openBulkBsbModal()">📊 Sinf bo'yicha baholash</button>
+        <button class="qa-btn" onclick="openEventModalForEdit(null)">🏆 + Yangi tadbir</button>
+        <button class="qa-btn" onclick="openGlobalSearch()">🔍 Tezkor qidiruv <span class="kbd-hint">⌘K</span></button>
+      </div>
+
       <!-- KPI GRID -->
       <div class="kpi-grid">
-        <div class="kpi-card">
+        <div class="kpi-card clickable" onclick="switchTab('students')" title="O'quvchilar bazasiga o'tish">
           <span class="kpi-label">Jami o'quvchilar</span>
           <span class="kpi-value" id="kpiTotalStudents">0</span>
-          <span class="kpi-sub">5 - 11 sinflar kesimida</span>
+          <span class="kpi-sub">5 - 11 sinflar kesimida →</span>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card clickable" onclick="switchTab('classes')" title="Sinflar ro'yxatiga o'tish">
           <span class="kpi-label">Sinflar soni</span>
           <span class="kpi-value" id="kpiTotalClasses">24</span>
-          <span class="kpi-sub">Aniq va Tabiiy fanlar oqimlari</span>
+          <span class="kpi-sub">Aniq va Tabiiy fanlar oqimlari →</span>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card clickable" onclick="switchTab('certs')" title="Sertifikatlar reyestriga o'tish">
           <span class="kpi-label">Sertifikatlar soni</span>
           <span class="kpi-value" id="kpiTotalCerts" style="color:var(--accent);">0</span>
-          <span class="kpi-sub">IELTS, SAT, CEFR, IT, Olimpiadalar</span>
+          <span class="kpi-sub">IELTS, SAT, CEFR, IT, Olimpiadalar →</span>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card clickable" onclick="switchTab('bsb')" title="Baholash bo'limiga o'tish">
           <span class="kpi-label">O'rtacha CHSB ko'rsatkichi</span>
           <span class="kpi-value" id="kpiAvgChsb" style="color:var(--accent);">0.0</span>
-          <span class="kpi-sub">Choraklik summativ baholash (maks 40)</span>
+          <span class="kpi-sub">Choraklik summativ baholash (maks 40) →</span>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card clickable" onclick="switchTab('bsb')" title="Baholash bo'limiga o'tish">
           <span class="kpi-label">O'rtacha yakuniy baho</span>
           <span class="kpi-value" id="kpiAvgFinal" style="color:var(--green);">0.0</span>
-          <span class="kpi-sub">Choraklik yakuniy ball (maks 100)</span>
+          <span class="kpi-sub">Choraklik yakuniy ball (maks 100) →</span>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card clickable" onclick="switchTab('events')" title="Tadbirlar bo'limiga o'tish">
           <span class="kpi-label">O'tkazilgan tadbirlar</span>
           <span class="kpi-value" id="kpiTotalEvents">0</span>
-          <span class="kpi-sub">Zakovat, sport, debat, hakatonlar</span>
+          <span class="kpi-sub">Zakovat, sport, debat, hakatonlar →</span>
         </div>
       </div>
 
@@ -170,26 +189,36 @@
         </div>
       </div>
 
-      <!-- TOP 5 STUDENTS PREVIEW -->
-      <div class="card">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-          <h3 style="font-size:17px; font-weight:700;">Eng ko'p sertifikatga ega o'quvchilar (Top-5)</h3>
-          <button class="btn small" onclick="switchTab('leaderboard')">To'liq reytingni ko'rish →</button>
+      <!-- TOP 5 STUDENTS + LIVE RECENT CERTIFICATES -->
+      <div class="overview-split">
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+            <h3 style="font-size:17px; font-weight:700;">Eng ko'p sertifikatga ega o'quvchilar (Top-5)</h3>
+            <button class="btn small" onclick="switchTab('leaderboard')">To'liq reyting →</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>O'rin</th>
+                  <th>O'quvchi</th>
+                  <th>Sinf</th>
+                  <th>Sertifikatlar</th>
+                  <th>Yakuniy ball</th>
+                  <th>Amal</th>
+                </tr>
+              </thead>
+              <tbody id="topStudentsPreviewTable"></tbody>
+            </table>
+          </div>
         </div>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>O'rin</th>
-                <th>O'quvchi</th>
-                <th>Sinf</th>
-                <th>Sertifikatlar</th>
-                <th>Yakuniy ball</th>
-                <th>Amal</th>
-              </tr>
-            </thead>
-            <tbody id="topStudentsPreviewTable"></tbody>
-          </table>
+
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+            <h3 style="font-size:17px; font-weight:700;">⚡ So'nggi qo'shilgan sertifikatlar</h3>
+            <button class="btn small" onclick="switchTab('certs')">Barchasi →</button>
+          </div>
+          <div id="recentCertsFeed"></div>
         </div>
       </div>
     </section>
@@ -217,6 +246,7 @@
                 <th>Eski Sinf Kodi</th>
                 <th>Yo'nalish</th>
                 <th>O'quvchilar</th>
+                <th>Sertifikatlar</th>
                 <th>Sinf sardori (Klasskom)</th>
                 <th>Amallar</th>
               </tr>
@@ -234,8 +264,9 @@
           <h1>O'quvchilar bazasi</h1>
           <p>Barcha sinf o'quvchilari ma'lumotlari, shaxsiy ish kartasi, sertifikatlari va baholari</p>
         </div>
-        <div style="display:flex; gap:10px;">
-          <button class="btn primary" onclick="openStudentModalForEdit(null)">Yangi o'quvchi qo'shish</button>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn primary" onclick="openStudentModalForEdit(null)">+ Yangi o'quvchi</button>
+          <button class="btn" onclick="openBulkStudentModal()" style="background:rgba(0,113,227,0.12); color:var(--accent); border-color:rgba(0,113,227,0.28); font-weight:600;">👥 Ommaviy o'quvchi qo'shish</button>
           <button class="btn" onclick="openReportModal('student_list', '')">Ro'yxatni yuklab olish</button>
         </div>
       </div>
@@ -256,6 +287,7 @@
             <option value="10">10-sinflar</option>
             <option value="11">11-sinflar</option>
           </select>
+          <span class="tag tag-gray" id="studentCountBadge" style="margin-left:auto;">0 nafar</span>
         </div>
 
         <div class="table-wrap">
@@ -295,6 +327,9 @@
 
       <div class="card">
         <div class="filter-bar">
+          <select id="certClassFilter" class="filter-select">
+            <option value="">Barcha sinflar</option>
+          </select>
           <select id="certCategoryFilter" class="filter-select">
             <option value="">Barcha yo'nalishlar</option>
             <option value="IELTS">IELTS</option>
@@ -305,13 +340,28 @@
             <option value="FAN">Fan musobaqalari</option>
             <option value="BOSHQA">Boshqa</option>
           </select>
-          <input type="text" id="certSearchInput" class="search-input" placeholder="O'quvchi yoki sertifikat nomi bo'yicha...">
+          <select id="certSortSelect" class="filter-select">
+            <option value="newest">Eng yangilari</option>
+            <option value="student">O'quvchi bo'yicha (A-Z)</option>
+            <option value="class">Sinf bo'yicha</option>
+          </select>
+          <input type="text" id="certSearchInput" class="search-input" placeholder="O'quvchi, sertifikat yoki ball bo'yicha...">
+          <span class="tag tag-gray" id="certCountBadge" style="margin-left:auto;">0 ta</span>
+        </div>
+
+        <div class="bulk-action-bar" id="certBulkBar">
+          <span>Tanlangan sertifikatlar: <b id="certSelectedCount">0</b> ta</span>
+          <div style="display:flex; gap:8px;">
+            <button class="btn small" onclick="clearCertSelection()">Bekor qilish</button>
+            <button class="btn small danger" onclick="deleteSelectedCertificates()">🗑 Tanlanganlarni o'chirish</button>
+          </div>
         </div>
 
         <div class="table-wrap">
           <table>
             <thead>
               <tr>
+                <th style="width:36px;"><input type="checkbox" id="certSelectAllCb" onchange="toggleSelectAllCerts(this.checked)" title="Barchasini belgilash"></th>
                 <th>ID</th>
                 <th>O'quvchi</th>
                 <th>Sinf</th>
@@ -338,14 +388,19 @@
           <h1>CHSB va Yakuniy baholar</h1>
           <p>Choraklik summativ baholash (CHSB: maks 40) va Choraklik yakuniy baholar (maks 100) monitoringi</p>
         </div>
-        <div style="display:flex; gap:10px;">
-          <button class="btn primary" onclick="openBsbModal()">Baho kiritish</button>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn primary" onclick="openBsbModal()">+ Baho kiritish</button>
+          <button class="btn" onclick="openBulkBsbModal()" style="background:rgba(52,199,89,0.14); color:var(--green); border-color:rgba(52,199,89,0.3); font-weight:600;">📊 Sinf bo'yicha ommaviy baholash</button>
           <button class="btn" onclick="openReportModal('bsb', '')">Baholash hisoboti</button>
         </div>
       </div>
 
       <div class="card">
         <div class="filter-bar">
+          <input type="text" id="bsbSearchInput" class="search-input" placeholder="O'quvchi bo'yicha qidirish...">
+          <select id="bsbClassFilter" class="filter-select">
+            <option value="">Barcha sinflar</option>
+          </select>
           <select id="bsbSubjectFilter" class="filter-select">
             <option value="">Barcha fanlar</option>
             <option value="Algebra">Algebra</option>
@@ -934,6 +989,18 @@
       <div class="modal-body">
         <input type="hidden" id="editCertId">
         <input type="hidden" id="editCertExistingFileUrl">
+        <div class="form-row" style="margin-bottom:8px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Sinf bo'yicha filtrlash:</label>
+            <select id="certModalClassFilter" class="form-control" onchange="filterStudentDropdown('certStudentSelect', 'certModalClassFilter', 'certModalStudentSearch')">
+              <option value="">Barcha sinflar</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>O'quvchini tez qidirish:</label>
+            <input type="text" id="certModalStudentSearch" class="form-control" placeholder="Ism yoki familiya yozing..." oninput="filterStudentDropdown('certStudentSelect', 'certModalClassFilter', 'certModalStudentSearch')">
+          </div>
+        </div>
         <div class="form-group">
           <label>O'quvchini tanlang:</label>
           <select id="certStudentSelect" class="form-control"></select>
@@ -987,27 +1054,45 @@
 
   <!-- MODAL 4B: BULK MULTI-CERTIFICATE UPLOAD -->
   <div class="modal-overlay" id="bulkCertModal">
-    <div class="modal-card" style="max-width:680px;">
+    <div class="modal-card" style="max-width:780px;">
       <div class="modal-head">
         <h3>👥 Ommaviy sertifikat kiritish (Ko'p sertifikat)</h3>
         <button class="btn-icon" onclick="closeModal('bulkCertModal')">✕</button>
       </div>
       <div class="modal-body">
-        <div class="form-group">
-          <label>Asosiy sinf (har bir qatorda alohida sinf yozish ham mumkin):</label>
-          <select id="bulkCertClassSelect" class="form-control"></select>
-        </div>
-        <div class="form-group">
-          <label>Sertifikatlar ro'yxati (har bir qatorga bitta o'quvchi):</label>
-          <textarea id="bulkCertLinesInput" class="form-control" rows="8" placeholder="1. Jasur Karimov - IELTS 7.5&#10;2. Malika Olimova - SAT 1400&#10;3. Ali Valiyev - Milliy sertifikat B2&#10;4. 10-A Azizbek Tursunov - Python 100%"></textarea>
-          <div style="font-size:12px; color:var(--muted); margin-top:5px;">
-            💡 Agar o'quvchi bazada hali bo'lmasa, avtomatik yaratiladi. Istalgan format ishlaydi: <code>Familiya Ism - Sertifikat Ball</code> yoki <code>9-B Familiya Ism IELTS 7.5</code>.
+        <div class="form-row">
+          <div class="form-group">
+            <label>Asosiy sinf (har bir qatorda alohida sinf yozish ham mumkin):</label>
+            <select id="bulkCertClassSelect" class="form-control" onchange="scheduleBulkCertPreview()"></select>
+          </div>
+          <div class="form-group">
+            <label>Tezkor namuna to'ldirish:</label>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn small" onclick="fillBulkCertSample('lines')">📋 Qatorli namuna</button>
+              <button type="button" class="btn small" onclick="fillBulkCertSample('blocks')">🧱 Blokli namuna</button>
+            </div>
           </div>
         </div>
         <div class="form-group">
-          <label>Sertifikat fayllari / rasmlari (bir nechta faylni birdan tanlash mumkin):</label>
-          <input type="file" id="bulkCertFilesInput" class="form-control" accept="image/*,application/pdf" multiple>
-          <div style="font-size:12px; color:var(--muted); margin-top:4px;">1-fayl 1-qatorga, 2-fayl 2-qatorga tartib bilan biriktiriladi.</div>
+          <label>Sertifikatlar ro'yxati (har bir qatorga bitta o'quvchi yoki Telegram shablon bloklari):</label>
+          <textarea id="bulkCertLinesInput" class="form-control" rows="7" oninput="scheduleBulkCertPreview()" placeholder="1. Jasur Karimov - IELTS 7.5&#10;2. Malika Olimova - SAT 1400&#10;3. Ali Valiyev - Milliy sertifikat B2&#10;4. 10-A Azizbek Tursunov - Python 100%"></textarea>
+          <div style="font-size:12px; color:var(--muted); margin-top:5px;">
+            💡 Lotin va Kirill (<code>Малика Олимова</code>) qo'llab-quvvatlanadi. Bazada yo'q o'quvchi avtomatik yaratiladi.
+          </div>
+        </div>
+
+        <!-- LIVE PARSE PREVIEW -->
+        <div id="bulkCertPreviewBox" style="display:none; margin-bottom:14px;"></div>
+
+        <div class="form-group">
+          <label>Sertifikat fayllari / rasmlari (rasmlarni shu yerga tortib tashlang yoki bosing):</label>
+          <div class="dropzone" id="bulkCertDropzone" onclick="document.getElementById('bulkCertFilesInput').click()">
+            <div style="font-size:22px; margin-bottom:4px;">📸</div>
+            <div style="font-weight:600; font-size:13.5px;">Rasmlar yoki PDF fayllarni shu yerga tashlang yoki tanlang</div>
+            <div style="font-size:12px; color:var(--muted); margin-top:2px;">1-rasm → 1-qatorga, 2-rasm → 2-qatorga tartib bilan biriktiriladi</div>
+          </div>
+          <input type="file" id="bulkCertFilesInput" accept="image/*,application/pdf" multiple style="display:none;" onchange="onBulkCertFilesPicked(this.files)">
+          <div id="bulkCertThumbs" class="thumb-grid"></div>
         </div>
         <div id="bulkCertResultBox" style="display:none; margin-top:10px; padding:12px; border-radius:10px; font-size:13px;"></div>
       </div>
@@ -1029,6 +1114,18 @@
       </div>
       <div class="modal-body">
         <input type="hidden" id="editBsbId">
+        <div class="form-row" style="margin-bottom:8px;">
+          <div class="form-group" style="margin-bottom:0;">
+            <label>Sinf bo'yicha filtrlash:</label>
+            <select id="bsbModalClassFilter" class="form-control" onchange="filterStudentDropdown('bsbStudentSelect', 'bsbModalClassFilter', 'bsbModalStudentSearch')">
+              <option value="">Barcha sinflar</option>
+            </select>
+          </div>
+          <div class="form-group" style="margin-bottom:0;">
+            <label>O'quvchini tez qidirish:</label>
+            <input type="text" id="bsbModalStudentSearch" class="form-control" placeholder="Ism yoki familiya yozing..." oninput="filterStudentDropdown('bsbStudentSelect', 'bsbModalClassFilter', 'bsbModalStudentSearch')">
+          </div>
+        </div>
         <div class="form-group">
           <label>O'quvchini tanlang:</label>
           <select id="bsbStudentSelect" class="form-control"></select>
@@ -1540,6 +1637,137 @@
     </div>
   </div>
 
+  <!-- MODAL: CERTIFICATE IMAGE / PDF LIGHTBOX -->
+  <div class="modal-overlay" id="lightboxModal">
+    <div class="modal-card lightbox-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="lightboxTitle" style="margin:0;">Sertifikat hujjati</h3>
+          <div id="lightboxSub" style="font-size:12px; color:var(--muted); margin-top:2px;"></div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <a id="lightboxDownloadLink" href="#" download class="btn small">⬇ Yuklab olish</a>
+          <a id="lightboxOpenLink" href="#" target="_blank" class="btn small primary">↗ Yangi oynada</a>
+          <button class="btn-icon" onclick="closeModal('lightboxModal')">✕</button>
+        </div>
+      </div>
+      <div class="lightbox-body" id="lightboxBody"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: BULK IMPORT STUDENTS -->
+  <div class="modal-overlay" id="bulkStudentModal">
+    <div class="modal-card" style="max-width:640px;">
+      <div class="modal-head">
+        <h3>👥 Ommaviy o'quvchi qo'shish (Butun sinf ro'yxati)</h3>
+        <button class="btn-icon" onclick="closeModal('bulkStudentModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row">
+          <div class="form-group">
+            <label>Sinfni tanlang: <span style="color:red;">*</span></label>
+            <select id="bulkStudentClassSelect" class="form-control"></select>
+          </div>
+          <div class="form-group">
+            <label>Asosiy jins (familiya bo'yicha avtomatik ham aniqlanadi):</label>
+            <select id="bulkStudentGender" class="form-control">
+              <option value="ERKAK">O'g'il bola (Erkak)</option>
+              <option value="AYOL">Qiz bola (Ayol)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>O'quvchilar ro'yxati (har bir qatorga bitta F.I.SH., ixtiyoriy ravishda | telefon | @telegram):</label>
+          <textarea id="bulkStudentLinesInput" class="form-control" rows="9" placeholder="1. Aliyev Vali&#10;2. Karimova Malika | +998901234567 | @malika&#10;3. Hayotov Hayot&#10;4. Олимов Жасур"></textarea>
+          <div style="font-size:12px; color:var(--muted); margin-top:5px;">
+            💡 Excel yoki Telegram ro'yxatidan to'g'ridan-to'g'ri nusxalab tashlang! Raqamlar (1., 2.) avtomatik tozalanadi, Kirill yozuvi Lotin alifbosiga o'giriladi va mavjud o'quvchilar takroran qo'shilmaydi.
+          </div>
+        </div>
+        <div id="bulkStudentResultBox" style="display:none; padding:12px; border-radius:10px; font-size:13px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('bulkStudentModal')">Yopish</button>
+        <button class="btn primary" id="btnSaveBulkStudents" onclick="saveBulkStudentsFromModal()">Ro'yxatni saqlash</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: BULK CLASS CHSB / FINAL GRADE MATRIX -->
+  <div class="modal-overlay" id="bulkBsbModal">
+    <div class="modal-card" style="max-width:780px;">
+      <div class="modal-head">
+        <h3>📊 Sinf bo'yicha ommaviy baholash (CHSB &amp; Yakuniy)</h3>
+        <button class="btn-icon" onclick="closeModal('bulkBsbModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-row" style="grid-template-columns:1fr 1fr 1fr;">
+          <div class="form-group">
+            <label>Sinf:</label>
+            <select id="bulkBsbClassSelect" class="form-control" onchange="renderBulkBsbMatrix()"></select>
+          </div>
+          <div class="form-group">
+            <label>Fan:</label>
+            <select id="bulkBsbSubjectSelect" class="form-control" onchange="renderBulkBsbMatrix()">
+              <option value="Algebra">Algebra</option>
+              <option value="Geometriya">Geometriya</option>
+              <option value="Fizika">Fizika</option>
+              <option value="Ingliz tili">Ingliz tili</option>
+              <option value="Matematika">Matematika</option>
+              <option value="Kimyo">Kimyo</option>
+              <option value="Biologiya">Biologiya</option>
+              <option value="Informatika">Informatika</option>
+              <option value="Ona tili">Ona tili</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label>Chorak:</label>
+            <select id="bulkBsbQuarterSelect" class="form-control" onchange="renderBulkBsbMatrix()">
+              <option value="1">1-chorak</option>
+              <option value="2">2-chorak</option>
+              <option value="3">3-chorak</option>
+              <option value="4">4-chorak</option>
+            </select>
+          </div>
+        </div>
+        <div class="table-wrap" style="max-height:400px; overflow-y:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:40px;">№</th>
+                <th>O'quvchi (F.I.SH.)</th>
+                <th style="width:120px;">CHSB (0-40)</th>
+                <th style="width:130px;">Yakuniy (0-100)</th>
+              </tr>
+            </thead>
+            <tbody id="bulkBsbMatrixBody"></tbody>
+          </table>
+        </div>
+        <div style="font-size:12px; color:var(--muted); margin-top:8px;">
+          💡 Bo'sh qoldirilgan qatorlar o'zgartirilmaydi. Mavjud chorak bahosi bo'lsa yangilanadi, bo'lmasa yangi yozuv qo'shiladi.
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('bulkBsbModal')">Bekor qilish</button>
+        <button class="btn primary" id="btnSaveBulkBsb" onclick="saveBulkBsbFromModal()">Barcha baholarni saqlash</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: GLOBAL QUICK SEARCH (CTRL+K / CMD+K) -->
+  <div class="modal-overlay" id="globalSearchModal">
+    <div class="modal-card cmd-modal-card">
+      <div class="modal-head" style="padding:14px 20px;">
+        <div style="display:flex; align-items:center; gap:10px; flex:1;">
+          <span style="font-size:18px;">🔍</span>
+          <input type="text" id="globalSearchInput" class="cmd-input" placeholder="O'quvchi, sinf, sertifikat yoki hisobot qidirish..." oninput="renderGlobalSearchResults()">
+        </div>
+        <span class="kbd-hint" style="margin-right:8px;">ESC</span>
+        <button class="btn-icon" onclick="closeModal('globalSearchModal')">✕</button>
+      </div>
+      <div class="cmd-results" id="globalSearchResults"></div>
+    </div>
+  </div>
+
   <!-- TOAST NOTIFICATION -->
   <div class="toast" id="toastMessage"></div>
 
@@ -1551,6 +1779,6 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=2.8"></script>
+  <script src="/app.js?v=3.0"></script>
 </body>
 </html>

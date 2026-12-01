@@ -98,6 +98,88 @@ public class ApiController {
         return studentService.saveStudent(s);
     }
 
+    @PostMapping("/students/bulk")
+    public ResponseEntity<?> saveBulkStudents(@RequestBody Map<String, Object> body) {
+        Long classId = (body.get("classId") != null && !String.valueOf(body.get("classId")).isBlank())
+                ? Long.valueOf(body.get("classId").toString()) : null;
+        String linesText = body.get("linesText") != null ? String.valueOf(body.get("linesText")) : "";
+        String defaultGender = body.get("defaultGender") != null ? String.valueOf(body.get("defaultGender")).trim().toUpperCase(Locale.ROOT) : "ERKAK";
+        if (!"AYOL".equals(defaultGender)) defaultGender = "ERKAK";
+
+        if (classId == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Iltimos, sinfni tanlang!"));
+        }
+        if (linesText.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "O'quvchilar ro'yxati bo'sh!"));
+        }
+
+        List<Student> existing = new ArrayList<>(studentService.getStudentsByClassId(classId));
+        List<Student> added = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+
+        for (String raw : linesText.split("\r?\n")) {
+            String trimmed = raw.trim();
+            if (trimmed.isBlank()) continue;
+            // Remove leading numbering like "1.", "12)", "- ", "• "
+            String cleaned = trimmed.replaceFirst("^[0-9]+[.)\\-:]\\s*", "").replaceFirst("^[-*•]\\s*", "").trim();
+            if (cleaned.isBlank()) continue;
+
+            // Optional gender/phone split via | or ; or tab
+            String namePart = cleaned;
+            String phone = "";
+            String tg = "";
+            String gender = defaultGender;
+            String[] cols = cleaned.split("\\s*[|\\t;]\\s*");
+            if (cols.length >= 2) {
+                namePart = cols[0].trim();
+                for (int k = 1; k < cols.length; k++) {
+                    String col = cols[k].trim();
+                    if (col.startsWith("@")) tg = col;
+                    else if (col.matches(".*\\d{7,}.*")) phone = col;
+                    else if (col.equalsIgnoreCase("qiz") || col.equalsIgnoreCase("ayol") || col.equalsIgnoreCase("f")) gender = "AYOL";
+                    else if (col.equalsIgnoreCase("o'g'il") || col.equalsIgnoreCase("ogil") || col.equalsIgnoreCase("erkak") || col.equalsIgnoreCase("m")) gender = "ERKAK";
+                }
+            }
+
+            if (!TelegramBotService.isValidStudentName(namePart)) {
+                skipped.add(trimmed + " — to'liq F.I.SH. (kamida 2 so'z) bo'lishi kerak");
+                continue;
+            }
+
+            Student dup = uz.sergelitim.analytics.util.FuzzyMatcher.matchStudent(namePart, existing);
+            if (dup != null) {
+                skipped.add(namePart + " — allaqachon sinfda mavjud (" + dup.getFullName() + ")");
+                continue;
+            }
+
+            String finalName = uz.sergelitim.analytics.util.FuzzyMatcher.toUzbekLatinIfCyrillic(namePart);
+            // Auto-detect Uzbek female surname/ending if defaultGender wasn't explicitly set to AYOL
+            String lowerName = finalName.toLowerCase(Locale.ROOT);
+            if (cols.length == 1 && (lowerName.matches(".*(ova|eva|yeva|qizi)\\b.*"))) {
+                gender = "AYOL";
+            }
+
+            Student ns = new Student();
+            ns.setClassId(classId);
+            ns.setFullName(finalName);
+            ns.setGender(gender);
+            ns.setPhone(phone);
+            ns.setTelegramUsername(tg);
+            Student saved = studentService.saveStudent(ns);
+            if (saved != null) {
+                existing.add(saved);
+                added.add(saved);
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "success", !added.isEmpty(),
+                "addedCount", added.size(),
+                "skippedCount", skipped.size(),
+                "skipped", skipped
+        ));
+    }
+
     @DeleteMapping("/students/{id}")
     public Map<String, Boolean> deleteStudent(@PathVariable Long id) {
         return Map.of("success", studentService.deleteStudent(id));
@@ -138,6 +220,115 @@ public class ApiController {
     @DeleteMapping("/certificates/{id}")
     public Map<String, Boolean> deleteCertificate(@PathVariable Long id) {
         return Map.of("success", certificateService.deleteCertificate(id));
+    }
+
+    @PostMapping("/certificates/bulk-delete")
+    public ResponseEntity<?> deleteCertificatesBulk(@RequestBody Map<String, Object> body) {
+        if (!(body.get("ids") instanceof List<?> rawIds) || rawIds.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "O'chirish uchun sertifikatlar tanlanmagan!"));
+        }
+        int deleted = 0;
+        for (Object o : rawIds) {
+            try {
+                Long id = Long.valueOf(String.valueOf(o));
+                if (certificateService.deleteCertificate(id)) deleted++;
+            } catch (NumberFormatException ignored) {}
+        }
+        return ResponseEntity.ok(Map.of("success", deleted > 0, "deletedCount", deleted));
+    }
+
+    @PostMapping("/certificates/preview-parse")
+    public ResponseEntity<?> previewBulkCertificates(@RequestBody Map<String, Object> body) {
+        Long defaultClassId = (body.get("defaultClassId") != null && !String.valueOf(body.get("defaultClassId")).isBlank())
+                ? Long.valueOf(body.get("defaultClassId").toString()) : null;
+        String linesText = body.get("linesText") != null ? String.valueOf(body.get("linesText")) : "";
+        if (linesText.isBlank()) {
+            return ResponseEntity.ok(Map.of("rows", Collections.emptyList(), "validCount", 0, "errorCount", 0));
+        }
+
+        List<SchoolClass> allClasses = classService.getAllClasses();
+        SchoolClass defaultClass = defaultClassId != null ? classService.getClassById(defaultClassId) : null;
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int validCount = 0;
+        int errorCount = 0;
+
+        String normLower = linesText.toLowerCase(Locale.ROOT)
+                .replace('‘', '\'').replace('’', '\'').replace('ʻ', '\'').replace('ʼ', '\'');
+        boolean isKv = normLower.matches("(?s).*(^|\n)\\s*(sinf|class|o'quvchi|oquvchi|student|sertifikat)\\s*:.*");
+
+        if (isKv) {
+            List<Map<String, String>> blocks = TelegramBotService.parseKeyValueBlocks(linesText);
+            SchoolClass lastClass = defaultClass;
+            for (int i = 0; i < blocks.size(); i++) {
+                Map<String, String> blk = blocks.get(i);
+                String bClass = blk.get("sinf");
+                String bStudent = blk.get("student");
+                String bCert = blk.get("cert");
+                String bScore = blk.get("score");
+                SchoolClass rowClass = (bClass != null && !bClass.isBlank())
+                        ? uz.sergelitim.analytics.util.FuzzyMatcher.matchClass(bClass, allClasses) : lastClass;
+                if (rowClass != null) lastClass = rowClass;
+
+                String err = null;
+                if (rowClass == null) err = "Sinf topilmadi";
+                else if (bStudent == null || !TelegramBotService.isValidStudentName(bStudent)) err = "F.I.SH. noto'g'ri";
+                else if (bCert == null || bCert.isBlank()) err = "Sertifikat nomi yo'q";
+
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("index", i + 1);
+                row.put("valid", err == null);
+                row.put("error", err != null ? err : "");
+                row.put("classCode", rowClass != null ? rowClass.getLegacyCode() : (bClass != null ? bClass : "-"));
+                row.put("studentName", bStudent != null ? uz.sergelitim.analytics.util.FuzzyMatcher.toUzbekLatinIfCyrillic(bStudent) : "-");
+                row.put("certTitle", bCert != null ? bCert : "-");
+                row.put("score", (bScore != null && !bScore.isBlank()) ? bScore : (bCert != null ? TelegramBotService.extractScore(bCert) : "-"));
+                row.put("category", bCert != null ? uz.sergelitim.analytics.util.FuzzyMatcher.matchCategory(bCert) : "-");
+                rows.add(row);
+                if (err == null) validCount++; else errorCount++;
+            }
+        } else {
+            int idx = 0;
+            for (String raw : linesText.split("\r?\n")) {
+                String trimmed = raw.trim();
+                if (trimmed.isBlank()) continue;
+                String line = trimmed.replaceFirst("^[0-9]+[.)\\-:]\\s*", "").replaceFirst("^[-*•]\\s*", "").trim();
+                if (line.isBlank()) continue;
+                idx++;
+
+                String[] clsSplit = TelegramBotService.extractClassFromLine(line);
+                SchoolClass rowClass = defaultClass;
+                if (clsSplit[0] != null) {
+                    SchoolClass matched = uz.sergelitim.analytics.util.FuzzyMatcher.matchClass(clsSplit[0], allClasses);
+                    if (matched != null) { rowClass = matched; line = clsSplit[1]; }
+                }
+                String[] parts = TelegramBotService.splitStudentAndCert(line);
+                String stName = parts[0].replaceAll("[,•]+", " ").replaceAll("\\s+", " ").trim();
+                String certDetails = parts[1].trim();
+
+                String err = null;
+                if (rowClass == null) err = "Sinf tanlanmagan";
+                else if (!TelegramBotService.isValidStudentName(stName)) err = "F.I.SH. kamida 2 so'z";
+                else if (certDetails.isBlank()) err = "Sertifikat nomi yo'q";
+
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("index", idx);
+                row.put("valid", err == null);
+                row.put("error", err != null ? err : "");
+                row.put("classCode", rowClass != null ? rowClass.getLegacyCode() : "-");
+                row.put("studentName", !stName.isBlank() ? uz.sergelitim.analytics.util.FuzzyMatcher.toUzbekLatinIfCyrillic(stName) : "-");
+                row.put("certTitle", !certDetails.isBlank() ? certDetails : "-");
+                row.put("score", !certDetails.isBlank() ? TelegramBotService.extractScore(certDetails) : "-");
+                row.put("category", !certDetails.isBlank() ? uz.sergelitim.analytics.util.FuzzyMatcher.matchCategory(certDetails) : "-");
+                rows.add(row);
+                if (err == null) validCount++; else errorCount++;
+            }
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "rows", rows,
+                "validCount", validCount,
+                "errorCount", errorCount
+        ));
     }
 
     @PostMapping("/certificates/upload")
@@ -323,6 +514,34 @@ public class ApiController {
     @PostMapping("/bsb")
     public BsbChsb saveBsb(@RequestBody BsbChsb b) {
         return bsbChsbService.save(b);
+    }
+
+    @PostMapping("/bsb/bulk")
+    public ResponseEntity<?> saveBsbBulk(@RequestBody Map<String, Object> body) {
+        String subject = body.get("subject") != null ? String.valueOf(body.get("subject")).trim() : "";
+        int quarter = body.get("quarter") != null ? Integer.parseInt(String.valueOf(body.get("quarter"))) : 1;
+        String recordedDate = body.get("recordedDate") != null && !String.valueOf(body.get("recordedDate")).isBlank()
+                ? String.valueOf(body.get("recordedDate")).trim() : java.time.LocalDate.now().toString();
+        if (subject.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Fan tanlanmagan!"));
+        }
+        if (!(body.get("entries") instanceof List<?> entries) || entries.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Baholar ro'yxati bo'sh!"));
+        }
+        int savedCount = 0;
+        for (Object obj : entries) {
+            if (!(obj instanceof Map<?, ?> m)) continue;
+            if (m.get("studentId") == null) continue;
+            Long studentId = Long.valueOf(String.valueOf(m.get("studentId")));
+            double chsb = m.get("chsbScore") != null && !String.valueOf(m.get("chsbScore")).isBlank()
+                    ? Double.parseDouble(String.valueOf(m.get("chsbScore"))) : 0.0;
+            double fin = m.get("finalScore") != null && !String.valueOf(m.get("finalScore")).isBlank()
+                    ? Double.parseDouble(String.valueOf(m.get("finalScore"))) : 0.0;
+            if (chsb <= 0 && fin <= 0) continue;
+            bsbChsbService.upsertByStudentSubjectQuarter(studentId, subject, quarter, chsb, fin, recordedDate);
+            savedCount++;
+        }
+        return ResponseEntity.ok(Map.of("success", savedCount > 0, "savedCount", savedCount));
     }
 
     @DeleteMapping("/bsb/{id}")

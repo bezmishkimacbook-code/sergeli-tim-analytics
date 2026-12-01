@@ -126,6 +126,31 @@ public class BsbChsbService {
         return b;
     }
 
+    public BsbChsb upsertByStudentSubjectQuarter(Long studentId, String subject, int quarter, double chsbScore, double finalScore, String recordedDate) {
+        String findSql = "SELECT id FROM bsb_chsb WHERE student_id = ? AND subject = ? AND quarter = ? LIMIT 1";
+        Long existingId = null;
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(findSql)) {
+            ps.setLong(1, studentId);
+            ps.setString(2, subject);
+            ps.setInt(3, quarter);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) existingId = rs.getLong("id");
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        BsbChsb b = new BsbChsb();
+        b.setId(existingId);
+        b.setStudentId(studentId);
+        b.setSubject(subject);
+        b.setQuarter(quarter);
+        b.setChsbScore(chsbScore);
+        b.setFinalScore(finalScore);
+        b.setRecordedDate(recordedDate != null && !recordedDate.isBlank() ? recordedDate : java.time.LocalDate.now().toString());
+        return save(b);
+    }
+
     public boolean delete(Long id) {
         String sql = "DELETE FROM bsb_chsb WHERE id = ?";
         try (Connection conn = db.getConnection();

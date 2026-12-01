@@ -215,15 +215,41 @@ function initTabs() {
   const stGrade = document.getElementById('studentGradeFilter');
   if (stGrade) stGrade.addEventListener('change', renderStudentsTable);
 
+  const certClass = document.getElementById('certClassFilter');
+  if (certClass) certClass.addEventListener('change', renderCertsTable);
   const certCat = document.getElementById('certCategoryFilter');
   if (certCat) certCat.addEventListener('change', renderCertsTable);
+  const certSort = document.getElementById('certSortSelect');
+  if (certSort) certSort.addEventListener('change', renderCertsTable);
   const certSearch = document.getElementById('certSearchInput');
   if (certSearch) certSearch.addEventListener('input', renderCertsTable);
 
+  const bsbSearch = document.getElementById('bsbSearchInput');
+  if (bsbSearch) bsbSearch.addEventListener('input', renderBsbTable);
+  const bsbClass = document.getElementById('bsbClassFilter');
+  if (bsbClass) bsbClass.addEventListener('change', renderBsbTable);
   const bsbSubj = document.getElementById('bsbSubjectFilter');
   if (bsbSubj) bsbSubj.addEventListener('change', renderBsbTable);
   const bsbQuarter = document.getElementById('bsbQuarterFilter');
   if (bsbQuarter) bsbQuarter.addEventListener('change', renderBsbTable);
+
+  initBulkCertDropzone();
+}
+
+function togglePwdVisibility(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  const isPwd = inp.type === 'password';
+  inp.type = isPwd ? 'text' : 'password';
+  if (btn) btn.textContent = isPwd ? '🙈' : '👁';
+}
+
+async function refreshPortalData() {
+  const btn = document.getElementById('btnRefreshAll');
+  if (btn) btn.disabled = true;
+  await fetchAllData();
+  if (btn) btn.disabled = false;
+  showToast('🔄 Ma\'lumotlar yangilandi!');
 }
 
 function switchTab(tabId) {
@@ -284,7 +310,9 @@ async function fetchAllData() {
     updateKpis();
     renderCharts();
     renderTopStudentsPreview();
+    renderRecentCertsFeed();
     renderClassesTable();
+    populateSelects();
     renderStudentsTable();
     renderCertsTable();
     renderBsbTable();
@@ -297,7 +325,6 @@ async function fetchAllData() {
     renderReportCatalog();
     loadZakovatTeams();
     applyRolePermissions();
-    populateSelects();
   } catch (err) {
     console.error('Data fetch error:', err);
     showToast('⚠️ Ma\'lumotlarni yuklashda xatolik yuz berdi');
@@ -306,32 +333,72 @@ async function fetchAllData() {
 
 // ================= POPULATE SELECTS =================
 function populateSelects() {
+  const preserveVal = (el) => el ? el.value : '';
+  const classOptsHtml = state.classes.map(c => `<option value="${c.id}">${escapeHtml(c.code)} (${escapeHtml(c.legacyCode)})</option>`).join('');
+  const classCodeOptsHtml = state.classes.map(c => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.code)} (${escapeHtml(c.legacyCode)})</option>`).join('');
+
   // Student class filter & edit student class
   const classFilter = document.getElementById('studentClassFilter');
   const editClassSel = document.getElementById('editStudentClassSelect');
-  classFilter.innerHTML = '<option value="">Barcha sinflar</option>';
-  editClassSel.innerHTML = '';
+  const certClassFilter = document.getElementById('certClassFilter');
+  const bsbClassFilter = document.getElementById('bsbClassFilter');
+  const certModalCls = document.getElementById('certModalClassFilter');
+  const bsbModalCls = document.getElementById('bsbModalClassFilter');
 
-  state.classes.forEach(c => {
-    const opt = `<option value="${c.id}">${c.code} (${c.legacyCode})</option>`;
-    classFilter.insertAdjacentHTML('beforeend', opt);
-    editClassSel.insertAdjacentHTML('beforeend', opt);
-  });
+  if (classFilter) {
+    const prev = preserveVal(classFilter);
+    classFilter.innerHTML = '<option value="">Barcha sinflar</option>' + classOptsHtml;
+    if (prev) classFilter.value = prev;
+  }
+  if (editClassSel) {
+    const prev = preserveVal(editClassSel);
+    editClassSel.innerHTML = classOptsHtml;
+    if (prev) editClassSel.value = prev;
+  }
+  if (certClassFilter) {
+    const prev = preserveVal(certClassFilter);
+    certClassFilter.innerHTML = '<option value="">Barcha sinflar</option>' + classCodeOptsHtml;
+    if (prev) certClassFilter.value = prev;
+  }
+  if (bsbClassFilter) {
+    const prev = preserveVal(bsbClassFilter);
+    bsbClassFilter.innerHTML = '<option value="">Barcha sinflar</option>' + classCodeOptsHtml;
+    if (prev) bsbClassFilter.value = prev;
+  }
+  if (certModalCls) certModalCls.innerHTML = '<option value="">Barcha sinflar</option>' + classOptsHtml;
+  if (bsbModalCls) bsbModalCls.innerHTML = '<option value="">Barcha sinflar</option>' + classOptsHtml;
 
   // Students select for certs and BSB
   const certStSel = document.getElementById('certStudentSelect');
   const bsbStSel = document.getElementById('bsbStudentSelect');
   const evPartSel = document.getElementById('addParticipantStudentSelect');
-  certStSel.innerHTML = '';
-  bsbStSel.innerHTML = '';
-  if (evPartSel) evPartSel.innerHTML = '';
+  const studentOptsHtml = state.students.map(s => `<option value="${s.id}">${escapeHtml(s.fullName)} (${escapeHtml(s.classCode || '')})</option>`).join('');
+  if (certStSel) certStSel.innerHTML = studentOptsHtml;
+  if (bsbStSel) bsbStSel.innerHTML = studentOptsHtml;
+  if (evPartSel) evPartSel.innerHTML = studentOptsHtml;
+}
 
-  state.students.forEach(s => {
-    const opt = `<option value="${s.id}">${s.fullName} (${s.classCode})</option>`;
-    certStSel.insertAdjacentHTML('beforeend', opt);
-    bsbStSel.insertAdjacentHTML('beforeend', opt);
-    if (evPartSel) evPartSel.insertAdjacentHTML('beforeend', opt);
+function filterStudentDropdown(selectId, classFilterId, searchInputId, selectedStudentId = null) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const clsId = document.getElementById(classFilterId)?.value || '';
+  const q = (document.getElementById(searchInputId)?.value || '').toLowerCase().trim();
+  const prevVal = selectedStudentId != null ? String(selectedStudentId) : sel.value;
+
+  const list = state.students.filter(s => {
+    if (clsId && String(s.classId) !== String(clsId)) return false;
+    if (q && !(s.fullName || '').toLowerCase().includes(q) && !(s.classCode || '').toLowerCase().includes(q)) return false;
+    return true;
   });
+
+  if (list.length === 0) {
+    sel.innerHTML = '<option value="">-- O\'quvchi topilmadi --</option>';
+  } else {
+    sel.innerHTML = list.map(s => `<option value="${s.id}">${escapeHtml(s.fullName)} (${escapeHtml(s.classCode || '')})</option>`).join('');
+    if (prevVal && list.some(s => String(s.id) === prevVal)) {
+      sel.value = prevVal;
+    }
+  }
 }
 
 // ================= OVERVIEW & CHARTS =================
@@ -491,7 +558,7 @@ function renderTopStudentsPreview() {
     <tr>
       <td><b>#${idx + 1}</b></td>
       <td>
-        <div class="student-col">
+        <div class="student-col" style="cursor:pointer;" onclick="openStudentDetail(${s.id})">
           <img src="${s.photoUrl || '/logo.webp'}" class="avatar">
           <span><b>${escapeHtml(s.fullName)}</b></span>
         </div>
@@ -506,35 +573,90 @@ function renderTopStudentsPreview() {
   `).join('');
 }
 
+function renderRecentCertsFeed() {
+  const feed = document.getElementById('recentCertsFeed');
+  if (!feed) return;
+  const recent = (state.certificates || []).slice(0, 6);
+  if (recent.length === 0) {
+    feed.innerHTML = '<div style="text-align:center; padding:28px; color:var(--muted); font-size:13px;">Hozircha sertifikatlar kiritilmagan. Telegram botdan yoki «+ Sertifikat» tugmasidan qo\'shing.</div>';
+    return;
+  }
+  feed.innerHTML = recent.map(c => {
+    const isPdf = (c.fileUrl || '').toLowerCase().endsWith('.pdf');
+    const thumbHtml = c.fileUrl
+      ? (isPdf
+          ? `<div class="recent-cert-thumb" style="display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; color:var(--accent);" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')}')">PDF</div>`
+          : `<img src="${escapeAttr(c.fileUrl)}" class="recent-cert-thumb" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')}')" title="Rasmni kattalashtirish">`)
+      : `<div class="recent-cert-thumb" style="display:flex; align-items:center; justify-content:center; font-size:16px;">📜</div>`;
+    return `
+      <div class="recent-cert-item">
+        <div style="display:flex; align-items:center; gap:10px; min-width:0;">
+          ${thumbHtml}
+          <div style="min-width:0;">
+            <div style="font-weight:600; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              <span class="clickable-link" onclick="openStudentDetail(${c.studentId})">${escapeHtml(c.studentName || '')}</span>
+              <span class="tag tag-blue" style="margin-left:4px; font-size:10.5px;">${escapeHtml(c.classCode || '')}</span>
+            </div>
+            <div style="font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              <b>${escapeHtml(c.title || '')}</b> ${c.score && c.score !== '-' ? `• <span style="color:var(--green); font-weight:600;">${escapeHtml(c.score)}</span>` : ''} • ${escapeHtml(c.submittedBy || 'Admin')}
+            </div>
+          </div>
+        </div>
+        <span style="font-size:11px; color:var(--muted); white-space:nowrap;">${escapeHtml(c.issueDate || '')}</span>
+      </div>
+    `;
+  }).join('');
+}
+
 // ================= CLASSES TABLE & MANAGEMENT =================
+function jumpToClassStudents(classId) {
+  const sel = document.getElementById('studentClassFilter');
+  if (sel) sel.value = String(classId);
+  const grd = document.getElementById('studentGradeFilter');
+  if (grd) grd.value = '';
+  switchTab('students');
+  renderStudentsTable();
+}
+
+function jumpToClassCerts(classCode) {
+  const sel = document.getElementById('certClassFilter');
+  if (sel) sel.value = classCode;
+  switchTab('certs');
+  renderCertsTable();
+}
+
 function renderClassesTable() {
   const tbody = document.getElementById('classesTableBody');
   if (!tbody) return;
 
   if (state.classes.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="7" style="text-align:center; padding:32px; color:var(--muted);">Hozircha sinflar kiritilmagan. «Yangi sinf qo\'shish» tugmasi orqali qo\'shing.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8" style="text-align:center; padding:32px; color:var(--muted);">Hozircha sinflar kiritilmagan. «Yangi sinf qo\'shish» tugmasi orqali qo\'shing.</td></tr>';
     return;
   }
 
-  tbody.innerHTML = state.classes.map(c => `
+  tbody.innerHTML = state.classes.map(c => {
+    const classCerts = (state.certificates || []).filter(cert => cert.classCode === c.code).length;
+    return `
     <tr>
       <td><b>${c.grade}-sinf</b></td>
       <td><span class="tag tag-blue">${escapeHtml(c.code)}</span></td>
       <td><b>${escapeHtml(c.legacyCode)}</b></td>
       <td><span class="tag ${c.streamType === 'TABIY' ? 'tag-purple' : 'tag-orange'}">${c.streamType === 'TABIY' ? 'Tabiiy fan' : 'Aniq fan'}</span></td>
-      <td><b>${c.studentCount}</b> nafar</td>
+      <td><span class="clickable-link" onclick="jumpToClassStudents(${c.id})" title="Sinf o'quvchilarini ko'rish">${c.studentCount} nafar →</span></td>
+      <td><span class="tag tag-green" style="cursor:pointer;" onclick="jumpToClassCerts('${escapeAttr(c.code)}')" title="Sinf sertifikatlarini ko'rish">${classCerts} ta</span></td>
       <td>
         <span style="color:var(--muted);">${escapeHtml(c.starastaContact || 'Mavjud emas')}</span>
       </td>
       <td>
         <div style="display:flex; gap:6px;">
           <button class="btn small" onclick="openClassModal(${c.id})">Tahrirlash</button>
-          <button class="btn small" onclick="openReportModal('class', '${c.code}')">Hisobot</button>
+          <button class="btn small" onclick="openReportModal('class', '${escapeAttr(c.code)}')">Hisobot</button>
           <button class="btn small danger" onclick="deleteClass(${c.id})">O'chirish</button>
         </div>
       </td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 }
 
 function openClassModal(classId = null) {
@@ -625,11 +747,14 @@ function renderStudentsTable() {
   const gradeFilter = document.getElementById('studentGradeFilter').value;
 
   const filtered = state.students.filter(s => {
-    if (search && !(s.fullName || '').toLowerCase().includes(search)) return false;
+    if (search && !(s.fullName || '').toLowerCase().includes(search) && !(s.classCode || '').toLowerCase().includes(search) && !(s.legacyCode || '').toLowerCase().includes(search)) return false;
     if (classFilter && String(s.classId) !== String(classFilter)) return false;
     if (gradeFilter && (!s.classCode || !s.classCode.startsWith(gradeFilter + '-'))) return false;
     return true;
   });
+
+  const badge = document.getElementById('studentCountBadge');
+  if (badge) badge.textContent = `${filtered.length} nafar`;
 
   if (filtered.length === 0) {
     tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha o\'quvchilar ro\'yxati bo\'sh. Yangi o\'quvchi qo\'shish uchun yuqoridagi tugmani bosing yoki Telegram bot orqali sertifikat yuboring.</td></tr>';
@@ -658,11 +783,11 @@ function renderStudentsTable() {
       </td>
       <td>${s.volunteerHours || 0} soat</td>
       <td>
-        <div style="display:flex; gap:6px;">
+        <div style="display:flex; gap:5px; flex-wrap:nowrap;">
           <button class="btn small" onclick="openStudentDetail(${s.id})">Profil</button>
-          <button class="btn small" onclick="openReportModal('student', '${s.id}')">Hisobot</button>
-          <button class="btn small" onclick="openStudentModalForEdit(${s.id})">Tahrirlash</button>
-          <button class="btn small danger" onclick="deleteStudent(${s.id})">O'chirish</button>
+          <button class="btn small" onclick="openCertModal(${s.id})" title="Sertifikat qo'shish">+Sert</button>
+          <button class="btn small" onclick="openStudentModalForEdit(${s.id})" title="Tahrirlash">✏️</button>
+          <button class="btn small danger" onclick="deleteStudent(${s.id})" title="O'chirish">🗑</button>
         </div>
       </td>
     </tr>
@@ -670,28 +795,100 @@ function renderStudentsTable() {
 }
 
 // ================= CERTIFICATES TABLE =================
+let selectedCertIds = new Set();
+
+function toggleCertCheck(id, checked) {
+  if (checked) selectedCertIds.add(id);
+  else selectedCertIds.delete(id);
+  updateCertBulkBar();
+}
+
+function toggleSelectAllCerts(checked) {
+  document.querySelectorAll('.cert-row-cb').forEach(cb => {
+    cb.checked = checked;
+    const id = Number(cb.value);
+    if (checked) selectedCertIds.add(id);
+    else selectedCertIds.delete(id);
+  });
+  updateCertBulkBar();
+}
+
+function clearCertSelection() {
+  selectedCertIds.clear();
+  const allCb = document.getElementById('certSelectAllCb');
+  if (allCb) allCb.checked = false;
+  document.querySelectorAll('.cert-row-cb').forEach(cb => cb.checked = false);
+  updateCertBulkBar();
+}
+
+function updateCertBulkBar() {
+  const bar = document.getElementById('certBulkBar');
+  const cnt = document.getElementById('certSelectedCount');
+  if (cnt) cnt.textContent = String(selectedCertIds.size);
+  if (bar) bar.classList.toggle('visible', selectedCertIds.size > 0);
+}
+
+async function deleteSelectedCertificates() {
+  if (selectedCertIds.size === 0) return;
+  if (!confirm(`Haqiqatan ham tanlangan ${selectedCertIds.size} ta sertifikatni o'chirmoqchimisiz?`)) return;
+  try {
+    const res = await fetch('/api/certificates/bulk-delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: Array.from(selectedCertIds) })
+    });
+    const data = await res.json();
+    if (res.ok && data.deletedCount > 0) {
+      clearCertSelection();
+      showToast(`✅ ${data.deletedCount} ta sertifikat o'chirildi!`);
+      fetchAllData();
+    } else {
+      showToast('⚠️ O\'chirishda xatolik yuz berdi');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
 function renderCertsTable() {
   const tbody = document.getElementById('certsTableBody');
   if (!tbody) return;
 
-  const catFilter = document.getElementById('certCategoryFilter').value;
-  const search = (document.getElementById('certSearchInput').value || '').toLowerCase().trim();
+  const clsFilter = document.getElementById('certClassFilter')?.value || '';
+  const catFilter = document.getElementById('certCategoryFilter')?.value || '';
+  const sortMode = document.getElementById('certSortSelect')?.value || 'newest';
+  const search = (document.getElementById('certSearchInput')?.value || '').toLowerCase().trim();
 
-  const filtered = state.certificates.filter(c => {
+  let filtered = state.certificates.filter(c => {
+    if (clsFilter && c.classCode !== clsFilter) return false;
     if (catFilter && c.category !== catFilter) return false;
-    if (search && !((c.title || '').toLowerCase().includes(search) || ((c.studentName || '').toLowerCase().includes(search)))) return false;
+    if (search) {
+      const hay = `${c.studentName || ''} ${c.title || ''} ${c.score || ''} ${c.classCode || ''} ${c.issuer || ''}`.toLowerCase();
+      if (!hay.includes(search)) return false;
+    }
     return true;
   });
 
+  if (sortMode === 'student') {
+    filtered = [...filtered].sort((a, b) => (a.studentName || '').localeCompare(b.studentName || ''));
+  } else if (sortMode === 'class') {
+    filtered = [...filtered].sort((a, b) => (a.classCode || '').localeCompare(b.classCode || '') || (a.studentName || '').localeCompare(b.studentName || ''));
+  }
+
+  const badge = document.getElementById('certCountBadge');
+  if (badge) badge.textContent = `${filtered.length} ta`;
+  updateCertBulkBar();
+
   if (filtered.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="11" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha sertifikatlar mavjud emas. Telegram bot orqali yoki «Sertifikat qo\'shish» tugmasi bilan kiritish mumkin.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="12" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha sertifikatlar mavjud emas. Telegram bot orqali yoki «+ Sertifikat qo\'shish» tugmasi bilan kiritish mumkin.</td></tr>';
     return;
   }
 
   tbody.innerHTML = filtered.map(c => `
     <tr>
+      <td><input type="checkbox" class="cert-row-cb" value="${c.id}" ${selectedCertIds.has(c.id) ? 'checked' : ''} onchange="toggleCertCheck(${c.id}, this.checked)"></td>
       <td>${c.id}</td>
-      <td><b>${escapeHtml(c.studentName || '')}</b></td>
+      <td><span class="clickable-link" onclick="openStudentDetail(${c.studentId})">${escapeHtml(c.studentName || '')}</span></td>
       <td><span class="tag tag-blue">${escapeHtml(c.classCode || '')}</span></td>
       <td><span class="tag tag-purple">${escapeHtml(c.category)}</span></td>
       <td><b>${escapeHtml(c.title)}</b></td>
@@ -700,12 +897,12 @@ function renderCertsTable() {
       <td>${escapeHtml(c.issueDate || '')}</td>
       <td><span style="font-size:12px; color:var(--muted);">${escapeHtml(c.submittedBy || 'Admin')}</span></td>
       <td>
-        ${c.fileUrl ? `<a href="${c.fileUrl}" target="_blank" class="btn small">Fayl</a>` : '<span style="color:var(--faint); font-size:12px;">Yo\'q</span>'}
+        ${c.fileUrl ? `<button type="button" class="btn small" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')} (${escapeAttr(c.score || '-')})')">👁 Ko'rish</button>` : '<span style="color:var(--faint); font-size:12px;">Yo\'q</span>'}
       </td>
       <td>
-        <div style="display:flex; gap:6px;">
-          <button class="btn small" onclick="openCertModalForEdit(${c.id})">✏️ Tahrir</button>
-          <button class="btn small danger" onclick="deleteCertificate(${c.id})">O'chirish</button>
+        <div style="display:flex; gap:5px;">
+          <button class="btn small" onclick="openCertModalForEdit(${c.id})" title="Tahrirlash">✏️</button>
+          <button class="btn small danger" onclick="deleteCertificate(${c.id})" title="O'chirish">🗑</button>
         </div>
       </td>
     </tr>
@@ -717,24 +914,28 @@ function renderBsbTable() {
   const tbody = document.getElementById('bsbTableBody');
   if (!tbody) return;
 
+  const search = (document.getElementById('bsbSearchInput')?.value || '').toLowerCase().trim();
+  const clsFilter = document.getElementById('bsbClassFilter')?.value || '';
   const subj = document.getElementById('bsbSubjectFilter') ? document.getElementById('bsbSubjectFilter').value : '';
   const quarter = document.getElementById('bsbQuarterFilter') ? document.getElementById('bsbQuarterFilter').value : '';
 
   const filtered = state.bsbList.filter(b => {
+    if (search && !(b.studentName || '').toLowerCase().includes(search)) return false;
+    if (clsFilter && b.classCode !== clsFilter) return false;
     if (subj && b.subject !== subj) return false;
     if (quarter && String(b.quarter) !== String(quarter)) return false;
     return true;
   });
 
   if (filtered.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha baholar kiritilmagan. «Baho kiritish» tugmasi orqali CHSB va Yakuniy baholarni kiriting.</td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha baholar kiritilmagan. «+ Baho kiritish» yoki «📊 Sinf bo\'yicha ommaviy baholash» tugmasini bosing.</td></tr>';
     return;
   }
 
   tbody.innerHTML = filtered.map(b => `
     <tr>
       <td>${b.id}</td>
-      <td><b>${escapeHtml(b.studentName || '')}</b></td>
+      <td><span class="clickable-link" onclick="openStudentDetail(${b.studentId})">${escapeHtml(b.studentName || '')}</span></td>
       <td><span class="tag tag-blue">${escapeHtml(b.classCode || '')}</span></td>
       <td><b>${escapeHtml(b.subject || '')}</b></td>
       <td>${b.quarter}-chorak</td>
@@ -870,10 +1071,15 @@ async function openStudentDetail(studentId) {
     body.innerHTML = `
       <div class="profile-head">
         <img src="${s.photoUrl || '/logo.webp'}" class="profile-avatar">
-        <div class="profile-info">
+        <div class="profile-info" style="flex:1;">
           <h2>${escapeHtml(s.fullName)}</h2>
           <p>Sinfi: <b>${escapeHtml(s.classCode)}</b> (Eski: ${escapeHtml(s.legacyCode || '-')}) • ${s.gender === 'AYOL' ? 'Qiz bola' : 'O\'g\'il bola'}</p>
           <p style="margin-top:4px;">Tel: ${escapeHtml(s.phone || 'Kiritilmagan')} • Telegram: <b>${escapeHtml(s.telegramUsername || '-')}</b></p>
+          <div style="margin-top:8px; display:flex; gap:6px; flex-wrap:wrap;">
+            <button class="btn small primary" onclick="closeModal('studentDetailModal'); openCertModal(${s.id})">+ Sertifikat qo'shish</button>
+            <button class="btn small" onclick="closeModal('studentDetailModal'); openBsbModal(${s.id})">+ Baho kiritish</button>
+            <button class="btn small" onclick="closeModal('studentDetailModal'); openStudentModalForEdit(${s.id})">✏️ Tahrirlash</button>
+          </div>
         </div>
       </div>
 
@@ -919,7 +1125,10 @@ async function openStudentDetail(studentId) {
                   <td>${escapeHtml(c.issuer || '')}</td>
                   <td>${escapeHtml(c.issueDate || '')}</td>
                   <td>
-                    <button class="btn small" onclick="closeModal('studentDetailModal'); openCertModalForEdit(${c.id})">✏️ Tahrir</button>
+                    <div style="display:flex; gap:4px;">
+                      ${c.fileUrl ? `<button class="btn small" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(s.fullName || '')}', '${escapeAttr(c.title || '')}')">👁</button>` : ''}
+                      <button class="btn small" onclick="closeModal('studentDetailModal'); openCertModalForEdit(${c.id})">✏️</button>
+                    </div>
                   </td>
                 </tr>
               `).join('')}
@@ -1160,7 +1369,7 @@ async function saveStudentFromModal() {
   const classId = document.getElementById('editStudentClassSelect').value;
 
   if (!fullName) {
-    alert('Iltimos, o\'quvchining to\'liq familiyasi va ismini kiriting.');
+    showToast('⚠️ Iltimos, o\'quvchining to\'liq familiyasi va ismini kiriting.');
     return;
   }
 
@@ -1221,6 +1430,12 @@ function openCertModal(studentId = null) {
   document.getElementById('certIssuerInput').value = '';
   document.getElementById('certDateInput').value = new Date().toISOString().split('T')[0];
   document.getElementById('certFileInput').value = '';
+  const clsF = document.getElementById('certModalClassFilter');
+  const stS = document.getElementById('certModalStudentSearch');
+  if (clsF) clsF.value = '';
+  if (stS) stS.value = '';
+  filterStudentDropdown('certStudentSelect', 'certModalClassFilter', 'certModalStudentSearch', studentId);
+
   const fileBox = document.getElementById('certCurrentFileBox');
   if (fileBox) fileBox.style.display = 'none';
 
@@ -1238,9 +1453,12 @@ function openCertModalForEdit(certId) {
   document.getElementById('editCertId').value = String(c.id);
   document.getElementById('editCertExistingFileUrl').value = c.fileUrl || '';
 
-  if (document.getElementById('certStudentSelect')) {
-    document.getElementById('certStudentSelect').value = String(c.studentId);
-  }
+  const clsF = document.getElementById('certModalClassFilter');
+  const stS = document.getElementById('certModalStudentSearch');
+  if (clsF) clsF.value = '';
+  if (stS) stS.value = '';
+  filterStudentDropdown('certStudentSelect', 'certModalClassFilter', 'certModalStudentSearch', c.studentId);
+
   if (document.getElementById('certCategorySelect')) {
     document.getElementById('certCategorySelect').value = c.category || 'BOSHQA';
   }
@@ -1253,7 +1471,7 @@ function openCertModalForEdit(certId) {
   const fileBox = document.getElementById('certCurrentFileBox');
   if (fileBox) {
     if (c.fileUrl) {
-      fileBox.innerHTML = `📁 <b>Mavjud fayl:</b> <a href="${c.fileUrl}" target="_blank" style="color:var(--primary); font-weight:600;">Ochish / Ko'rish</a> <span style="color:var(--muted); font-size:11px;">(Agar yangi fayl tanlamasangiz, ushbu fayl saqlanib qoladi)</span>`;
+      fileBox.innerHTML = `📁 <b>Mavjud fayl:</b> <a href="javascript:void(0)" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')}')" style="color:var(--primary); font-weight:600;">👁 Ko'rish</a> <span style="color:var(--muted); font-size:11px;">(Yangi fayl tanlamasangiz saqlanib qoladi)</span>`;
       fileBox.style.display = 'block';
     } else {
       fileBox.style.display = 'none';
@@ -1274,11 +1492,11 @@ async function saveCertificateFromModal() {
   const date = document.getElementById('certDateInput').value;
 
   if (!title) {
-    alert('Iltimos, sertifikat nomini kiriting.');
+    showToast('⚠️ Iltimos, sertifikat nomini kiriting.');
     return;
   }
   if (!studentId) {
-    alert('Iltimos, o\'quvchini tanlang.');
+    showToast('⚠️ Iltimos, o\'quvchini tanlang.');
     return;
   }
 
@@ -1338,6 +1556,143 @@ async function deleteCertificate(id) {
   }
 }
 
+let bulkCertSelectedFiles = [];
+let bulkCertPreviewTimer = null;
+
+function initBulkCertDropzone() {
+  const dz = document.getElementById('bulkCertDropzone');
+  if (!dz || dz.dataset.bound) return;
+  dz.dataset.bound = '1';
+  dz.addEventListener('dragover', (e) => {
+    e.preventDefault();
+    dz.classList.add('dragover');
+  });
+  dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+  dz.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dz.classList.remove('dragover');
+    if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+      onBulkCertFilesPicked(e.dataTransfer.files);
+    }
+  });
+}
+
+function onBulkCertFilesPicked(fileList) {
+  if (!fileList || !fileList.length) return;
+  for (let i = 0; i < fileList.length; i++) {
+    bulkCertSelectedFiles.push(fileList[i]);
+  }
+  const fi = document.getElementById('bulkCertFilesInput');
+  if (fi) fi.value = '';
+  renderBulkCertThumbs();
+  scheduleBulkCertPreview();
+}
+
+function removeBulkCertFile(idx) {
+  bulkCertSelectedFiles.splice(idx, 1);
+  renderBulkCertThumbs();
+  scheduleBulkCertPreview();
+}
+
+function renderBulkCertThumbs() {
+  const wrap = document.getElementById('bulkCertThumbs');
+  if (!wrap) return;
+  if (bulkCertSelectedFiles.length === 0) {
+    wrap.innerHTML = '';
+    return;
+  }
+  wrap.innerHTML = bulkCertSelectedFiles.map((f, idx) => {
+    const isImg = f.type && f.type.startsWith('image/');
+    const objUrl = isImg ? URL.createObjectURL(f) : null;
+    return `
+      <div class="thumb-item" title="${escapeHtml(f.name)}">
+        <span class="thumb-num">#${idx + 1}</span>
+        <button type="button" class="thumb-rm" onclick="event.stopPropagation(); removeBulkCertFile(${idx})">×</button>
+        ${objUrl ? `<img src="${objUrl}" alt="${escapeHtml(f.name)}">` : `<div style="padding:6px; text-align:center; word-break:break-all;">📄 ${escapeHtml(f.name.slice(0, 12))}</div>`}
+      </div>
+    `;
+  }).join('');
+}
+
+function fillBulkCertSample(mode) {
+  const ta = document.getElementById('bulkCertLinesInput');
+  if (!ta) return;
+  if (mode === 'blocks') {
+    ta.value = `Sinf: 9-B\nO'quvchi: Hayot Hayotov\nSertifikat: IELTS 7.5\nBall: 7.5\n\nSinf: 9-B\nO'quvchi: Asad Asadov\nSertifikat: SAT 1450\nBall: 1450`;
+  } else {
+    ta.value = `1. 9-B Hayot Hayotov - IELTS 7.5\n2. 9-B Asad Asadov - SAT 1450\n3. 10-A Malika Olimova - Milliy sertifikat B2`;
+  }
+  scheduleBulkCertPreview();
+}
+
+function scheduleBulkCertPreview() {
+  clearTimeout(bulkCertPreviewTimer);
+  bulkCertPreviewTimer = setTimeout(runBulkCertPreview, 250);
+}
+
+async function runBulkCertPreview() {
+  const box = document.getElementById('bulkCertPreviewBox');
+  const linesText = (document.getElementById('bulkCertLinesInput')?.value || '').trim();
+  const defaultClassId = document.getElementById('bulkCertClassSelect')?.value || '';
+  if (!box) return;
+  if (!linesText) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  try {
+    const res = await fetch('/api/certificates/preview-parse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        defaultClassId: defaultClassId ? Number(defaultClassId) : null,
+        linesText
+      })
+    });
+    if (!res.ok) return;
+    const data = await res.json();
+    const rows = data.rows || [];
+    if (rows.length === 0) {
+      box.style.display = 'none';
+      return;
+    }
+    const fCount = bulkCertSelectedFiles.length;
+    box.style.display = 'block';
+    box.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; font-size:12.5px;">
+        <span><b>🔎 Dastlabki tekshiruv:</b> <span style="color:var(--green); font-weight:700;">✅ ${data.validCount} ta tayyor</span>${data.errorCount > 0 ? ` • <span style="color:var(--red); font-weight:700;">⚠️ ${data.errorCount} ta xato</span>` : ''}</span>
+        <span style="color:var(--muted);">Biriktirilgan fayllar: <b>${fCount} ta</b></span>
+      </div>
+      <div class="table-wrap" style="max-height:190px; overflow-y:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>№</th>
+              <th>Sinf</th>
+              <th>O'quvchi</th>
+              <th>Sertifikat</th>
+              <th>Ball</th>
+              <th>Holat</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows.map((r, idx) => `
+              <tr>
+                <td>${r.index}</td>
+                <td><span class="tag tag-blue">${escapeHtml(r.classCode)}</span></td>
+                <td><b>${escapeHtml(r.studentName)}</b></td>
+                <td>${escapeHtml(r.certTitle)}</td>
+                <td><span class="tag tag-green">${escapeHtml(r.score)}</span></td>
+                <td>${r.valid ? `<span style="color:var(--green); font-weight:600;">✅ Tayyor${fCount > idx ? ` (#${idx + 1} rasm)` : ''}</span>` : `<span style="color:var(--red); font-size:12px;">⚠️ ${escapeHtml(r.error)}</span>`}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  } catch (ignored) {}
+}
+
 function openBulkCertModal() {
   const sel = document.getElementById('bulkCertClassSelect');
   if (sel) {
@@ -1348,6 +1703,10 @@ function openBulkCertModal() {
   if (ta) ta.value = '';
   const fi = document.getElementById('bulkCertFilesInput');
   if (fi) fi.value = '';
+  bulkCertSelectedFiles = [];
+  renderBulkCertThumbs();
+  const pb = document.getElementById('bulkCertPreviewBox');
+  if (pb) { pb.style.display = 'none'; pb.innerHTML = ''; }
   const rb = document.getElementById('bulkCertResultBox');
   if (rb) { rb.style.display = 'none'; rb.innerHTML = ''; }
   openModal('bulkCertModal');
@@ -1357,11 +1716,11 @@ async function saveBulkCertificatesFromModal() {
   const btn = document.getElementById('btnSaveBulkCerts');
   const defaultClassId = document.getElementById('bulkCertClassSelect')?.value || '';
   const linesText = (document.getElementById('bulkCertLinesInput')?.value || '').trim();
-  const files = document.getElementById('bulkCertFilesInput')?.files || [];
+  const files = bulkCertSelectedFiles;
   const resBox = document.getElementById('bulkCertResultBox');
 
   if (!linesText) {
-    alert('Iltimos, kamida bitta sertifikat qatorini kiriting.');
+    showToast('⚠️ Iltimos, kamida bitta sertifikat qatorini kiriting.');
     return;
   }
 
@@ -1426,9 +1785,12 @@ function openBsbModal(studentId = null) {
   if (final) final.value = '';
   document.getElementById('bsbDateInput').value = new Date().toISOString().split('T')[0];
 
-  if (studentId && document.getElementById('bsbStudentSelect')) {
-    document.getElementById('bsbStudentSelect').value = String(studentId);
-  }
+  const clsF = document.getElementById('bsbModalClassFilter');
+  const stS = document.getElementById('bsbModalStudentSearch');
+  if (clsF) clsF.value = '';
+  if (stS) stS.value = '';
+  filterStudentDropdown('bsbStudentSelect', 'bsbModalClassFilter', 'bsbModalStudentSearch', studentId);
+
   openModal('bsbModal');
 }
 
@@ -1439,9 +1801,12 @@ function openBsbModalForEdit(bsbId) {
   document.getElementById('bsbModalTitle').textContent = `Bahoni tahrirlash (#${bsbId})`;
   document.getElementById('editBsbId').value = String(b.id);
 
-  if (document.getElementById('bsbStudentSelect')) {
-    document.getElementById('bsbStudentSelect').value = String(b.studentId);
-  }
+  const clsF = document.getElementById('bsbModalClassFilter');
+  const stS = document.getElementById('bsbModalStudentSearch');
+  if (clsF) clsF.value = '';
+  if (stS) stS.value = '';
+  filterStudentDropdown('bsbStudentSelect', 'bsbModalClassFilter', 'bsbModalStudentSearch', b.studentId);
+
   if (document.getElementById('bsbSubjectSelect')) {
     document.getElementById('bsbSubjectSelect').value = b.subject;
   }
@@ -1465,7 +1830,7 @@ async function saveBsbFromModal() {
   const date = document.getElementById('bsbDateInput').value;
 
   if (!studentId) {
-    alert('Iltimos, o\'quvchini tanlang.');
+    showToast('⚠️ Iltimos, o\'quvchini tanlang.');
     return;
   }
 
@@ -1679,7 +2044,7 @@ async function addMinisterParticipant() {
   const eventId = document.getElementById('editEventId').value;
   const ministerId = document.getElementById('addParticipantMinisterSelect').value;
   if (!eventId || !ministerId) {
-    alert('Iltimos, vazirni tanlang.');
+    showToast('⚠️ Iltimos, vazirni tanlang.');
     return;
   }
   const mem = (state.cabinet || []).find(m => m.id === Number(ministerId));
@@ -1756,7 +2121,7 @@ async function saveEventFromModal() {
   const desc = document.getElementById('editEventDesc').value.trim();
 
   if (!title) {
-    alert('Iltimos, tadbir nomini kiriting.');
+    showToast('⚠️ Iltimos, tadbir nomini kiriting.');
     return;
   }
 
@@ -2531,8 +2896,13 @@ function closeModal(id) {
   if (el) el.classList.remove('open');
 }
 
-// Close modals on Escape key or backdrop click
+// Close modals on Escape key or backdrop click + Ctrl+K / Cmd+K Global Search
 document.addEventListener('keydown', (e) => {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    openGlobalSearch();
+    return;
+  }
   if (e.key === 'Escape') {
     document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
   }
@@ -2542,6 +2912,264 @@ document.addEventListener('click', (e) => {
     e.target.classList.remove('open');
   }
 });
+
+function escapeAttr(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '&quot;')
+    .replace(/\r?\n/g, ' ');
+}
+
+// ================= LIGHTBOX VIEWER =================
+function openLightbox(url, title = 'Sertifikat hujjati', subtitle = '') {
+  if (!url) return;
+  const titleEl = document.getElementById('lightboxTitle');
+  const subEl = document.getElementById('lightboxSub');
+  const bodyEl = document.getElementById('lightboxBody');
+  const dlLink = document.getElementById('lightboxDownloadLink');
+  const openLink = document.getElementById('lightboxOpenLink');
+
+  if (titleEl) titleEl.textContent = title || 'Sertifikat hujjati';
+  if (subEl) subEl.textContent = subtitle || '';
+  if (dlLink) dlLink.href = url;
+  if (openLink) openLink.href = url;
+
+  const isPdf = url.toLowerCase().endsWith('.pdf');
+  if (bodyEl) {
+    bodyEl.innerHTML = isPdf
+      ? `<iframe src="${escapeHtml(url)}"></iframe>`
+      : `<img src="${escapeHtml(url)}" alt="${escapeHtml(title)}">`;
+  }
+  openModal('lightboxModal');
+}
+
+// ================= BULK STUDENT IMPORT =================
+function openBulkStudentModal() {
+  const sel = document.getElementById('bulkStudentClassSelect');
+  if (sel) {
+    sel.innerHTML = (state.classes || []).map(c => `<option value="${c.id}">${escapeHtml(c.code)} (${escapeHtml(c.legacyCode)})</option>`).join('');
+  }
+  const ta = document.getElementById('bulkStudentLinesInput');
+  if (ta) ta.value = '';
+  const rb = document.getElementById('bulkStudentResultBox');
+  if (rb) { rb.style.display = 'none'; rb.innerHTML = ''; }
+  openModal('bulkStudentModal');
+}
+
+async function saveBulkStudentsFromModal() {
+  const btn = document.getElementById('btnSaveBulkStudents');
+  const classId = document.getElementById('bulkStudentClassSelect')?.value;
+  const defaultGender = document.getElementById('bulkStudentGender')?.value || 'ERKAK';
+  const linesText = (document.getElementById('bulkStudentLinesInput')?.value || '').trim();
+  const resBox = document.getElementById('bulkStudentResultBox');
+
+  if (!classId) { showToast('⚠️ Sinfni tanlang'); return; }
+  if (!linesText) { showToast('⚠️ O\'quvchilar ro\'yxatini kiriting'); return; }
+
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Saqlanmoqda...'; }
+  try {
+    const res = await fetch('/api/students/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ classId: Number(classId), defaultGender, linesText })
+    });
+    const data = await res.json();
+    if (res.ok && data.addedCount > 0) {
+      showToast(`✅ ${data.addedCount} nafar o'quvchi qo'shildi!`);
+      fetchAllData();
+      if (data.skippedCount > 0 && resBox) {
+        resBox.style.display = 'block';
+        resBox.style.background = 'rgba(255,149,0,0.12)';
+        resBox.style.border = '1px solid rgba(255,149,0,0.35)';
+        resBox.innerHTML = `<b>✅ Qo'shildi: ${data.addedCount} nafar</b><br><b>⚠️ O'tkazib yuborildi (${data.skippedCount}):</b><ul style="margin:6px 0 0 18px;">${(data.skipped || []).map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`;
+      } else {
+        closeModal('bulkStudentModal');
+      }
+    } else {
+      if (resBox) {
+        resBox.style.display = 'block';
+        resBox.style.background = 'rgba(255,59,48,0.12)';
+        resBox.style.border = '1px solid rgba(255,59,48,0.35)';
+        resBox.innerHTML = `<b>⚠️ Hech kim qo'shilmadi.</b>${(data.skipped || []).length ? `<ul style="margin:6px 0 0 18px;">${data.skipped.map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ul>` : ''}`;
+      }
+      showToast('⚠️ Ro\'yxatni tekshiring');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Ro\'yxatni saqlash'; }
+  }
+}
+
+// ================= BULK CLASS CHSB / FINAL MATRIX =================
+function openBulkBsbModal() {
+  const sel = document.getElementById('bulkBsbClassSelect');
+  if (sel) {
+    sel.innerHTML = (state.classes || []).map(c => `<option value="${c.id}">${escapeHtml(c.code)} (${escapeHtml(c.legacyCode)})</option>`).join('');
+  }
+  renderBulkBsbMatrix();
+  openModal('bulkBsbModal');
+}
+
+function renderBulkBsbMatrix() {
+  const tbody = document.getElementById('bulkBsbMatrixBody');
+  const classId = document.getElementById('bulkBsbClassSelect')?.value;
+  const subject = document.getElementById('bulkBsbSubjectSelect')?.value;
+  const quarter = Number(document.getElementById('bulkBsbQuarterSelect')?.value || 1);
+  if (!tbody) return;
+
+  const classStudents = (state.students || []).filter(s => String(s.classId) === String(classId));
+  if (classStudents.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:24px; color:var(--muted);">Ushbu sinfda hozircha o\'quvchilar yo\'q.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = classStudents.map((s, idx) => {
+    const existing = (state.bsbList || []).find(b => b.studentId === s.id && b.subject === subject && Number(b.quarter) === quarter);
+    const chsbVal = existing ? existing.chsbScore : '';
+    const finalVal = existing ? (existing.finalScore || existing.totalScore) : '';
+    return `
+      <tr data-student-id="${s.id}">
+        <td>${idx + 1}</td>
+        <td><b>${escapeHtml(s.fullName)}</b></td>
+        <td><input type="number" step="0.5" min="0" max="40" class="matrix-input bulk-chsb-in" value="${chsbVal}" placeholder="0-40"></td>
+        <td><input type="number" step="0.5" min="0" max="100" class="matrix-input bulk-final-in" value="${finalVal}" placeholder="0-100"></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function saveBulkBsbFromModal() {
+  const btn = document.getElementById('btnSaveBulkBsb');
+  const subject = document.getElementById('bulkBsbSubjectSelect')?.value;
+  const quarter = Number(document.getElementById('bulkBsbQuarterSelect')?.value || 1);
+  const rows = document.querySelectorAll('#bulkBsbMatrixBody tr[data-student-id]');
+
+  const entries = [];
+  rows.forEach(tr => {
+    const studentId = Number(tr.dataset.studentId);
+    const chsbRaw = tr.querySelector('.bulk-chsb-in')?.value;
+    const finalRaw = tr.querySelector('.bulk-final-in')?.value;
+    if ((chsbRaw !== '' && chsbRaw != null) || (finalRaw !== '' && finalRaw != null)) {
+      entries.push({
+        studentId,
+        chsbScore: parseFloat(chsbRaw) || 0,
+        finalScore: parseFloat(finalRaw) || 0
+      });
+    }
+  });
+
+  if (entries.length === 0) {
+    showToast('⚠️ Kamida bitta o\'quvchiga ball kiriting');
+    return;
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Saqlanmoqda...'; }
+  try {
+    const res = await fetch('/api/bsb/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subject, quarter, entries })
+    });
+    const data = await res.json();
+    if (res.ok && data.savedCount > 0) {
+      closeModal('bulkBsbModal');
+      showToast(`✅ ${data.savedCount} nafar o'quvchining baholari saqlandi!`);
+      fetchAllData();
+    } else {
+      showToast('⚠️ Baholarni saqlashda xatolik');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Barcha baholarni saqlash'; }
+  }
+}
+
+// ================= GLOBAL QUICK SEARCH (CTRL+K / CMD+K) =================
+function openGlobalSearch() {
+  const inp = document.getElementById('globalSearchInput');
+  if (inp) inp.value = '';
+  renderGlobalSearchResults();
+  openModal('globalSearchModal');
+  setTimeout(() => inp && inp.focus(), 60);
+}
+
+function renderGlobalSearchResults() {
+  const container = document.getElementById('globalSearchResults');
+  const q = (document.getElementById('globalSearchInput')?.value || '').toLowerCase().trim();
+  if (!container) return;
+
+  if (!q) {
+    container.innerHTML = `
+      <div class="cmd-group-title">Tezkor amallar</div>
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); openCertModal()"><span>📜 Yangi sertifikat kiritish</span><span class="tag tag-blue">Amal</span></div>
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); openBulkCertModal()"><span>👥 Ommaviy sertifikat yuklash</span><span class="tag tag-green">Ommaviy</span></div>
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); openBulkStudentModal()"><span>🎓 Sinf o'quvchilarini ommaviy qo'shish</span><span class="tag tag-blue">Ommaviy</span></div>
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); openBulkBsbModal()"><span>📊 Sinf bo'yicha CHSB baholash</span><span class="tag tag-purple">Baholash</span></div>
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); openReportModal('school', '')"><span>📥 Maktab hisobotini yuklab olish</span><span class="tag tag-orange">Hisobot</span></div>
+    `;
+    return;
+  }
+
+  const matchedStudents = (state.students || []).filter(s =>
+    (s.fullName || '').toLowerCase().includes(q) || (s.classCode || '').toLowerCase().includes(q)
+  ).slice(0, 6);
+
+  const matchedClasses = (state.classes || []).filter(c =>
+    (c.code || '').toLowerCase().includes(q) || (c.legacyCode || '').toLowerCase().includes(q) || (c.starastaContact || '').toLowerCase().includes(q)
+  ).slice(0, 5);
+
+  const matchedCerts = (state.certificates || []).filter(c =>
+    (c.title || '').toLowerCase().includes(q) || (c.studentName || '').toLowerCase().includes(q) || (c.score || '').toLowerCase().includes(q)
+  ).slice(0, 5);
+
+  const matchedReports = (state.reportCatalog || []).filter(r =>
+    (r.code || '').toLowerCase().includes(q) || (r.title || '').toLowerCase().includes(q)
+  ).slice(0, 4);
+
+  let html = '';
+  if (matchedStudents.length) {
+    html += `<div class="cmd-group-title">O'quvchilar (${matchedStudents.length})</div>`;
+    html += matchedStudents.map(s => `
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); openStudentDetail(${s.id})">
+        <div><b>${escapeHtml(s.fullName)}</b> <span class="tag tag-blue" style="margin-left:6px;">${escapeHtml(s.classCode)}</span></div>
+        <span class="tag tag-green">${s.certCount} sert</span>
+      </div>
+    `).join('');
+  }
+  if (matchedClasses.length) {
+    html += `<div class="cmd-group-title">Sinflar (${matchedClasses.length})</div>`;
+    html += matchedClasses.map(c => `
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); jumpToClassStudents(${c.id})">
+        <div><b>${escapeHtml(c.code)}</b> (${escapeHtml(c.legacyCode)})</div>
+        <span style="font-size:12px; color:var(--muted);">${c.studentCount} nafar</span>
+      </div>
+    `).join('');
+  }
+  if (matchedCerts.length) {
+    html += `<div class="cmd-group-title">Sertifikatlar (${matchedCerts.length})</div>`;
+    html += matchedCerts.map(c => `
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); ${c.fileUrl ? `openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName)}', '${escapeAttr(c.title)}')` : `openCertModalForEdit(${c.id})`}">
+        <div><b>${escapeHtml(c.title)}</b> — ${escapeHtml(c.studentName)}</div>
+        <span class="tag tag-green">${escapeHtml(c.score || '-')}</span>
+      </div>
+    `).join('');
+  }
+  if (matchedReports.length) {
+    html += `<div class="cmd-group-title">Tahliliy Hisobotlar (${matchedReports.length})</div>`;
+    html += matchedReports.map(r => `
+      <div class="cmd-item" onclick="closeModal('globalSearchModal'); openReportPreview('${escapeAttr(r.code)}')">
+        <div><span class="rep-code-tag" style="margin-right:6px;">${escapeHtml(r.code)}</span> ${escapeHtml(r.title)}</div>
+        <span style="font-size:11.5px; color:var(--muted);">Ko'rish →</span>
+      </div>
+    `).join('');
+  }
+
+  container.innerHTML = html || '<div style="text-align:center; padding:32px; color:var(--muted);">Hech narsa topilmadi</div>';
+}
 
 function showToast(msg) {
   const t = document.getElementById('toastMessage');
@@ -2854,7 +3482,7 @@ async function saveCabinetMember(e) {
   const active = document.getElementById('editCabinetActive').value === 'true';
 
   if (!fullName) {
-    alert('F.I.SH. majburiy!');
+    showToast('⚠️ F.I.SH. majburiy!');
     return;
   }
 
@@ -2987,7 +3615,7 @@ async function saveZakovatTeam(e) {
   const rankPosition = parseInt(document.getElementById('editZakovatRank').value) || 1;
 
   if (!teamName || !classCode) {
-    alert('Jamoa nomi va sinf tanlanishi shart!');
+    showToast('⚠️ Jamoa nomi va sinf tanlanishi shart!');
     return;
   }
 

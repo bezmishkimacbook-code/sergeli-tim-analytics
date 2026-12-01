@@ -2,6 +2,7 @@ package uz.sergelitim.analytics.service;
 
 import com.pengrad.telegrambot.TelegramBot;
 import com.pengrad.telegrambot.UpdatesListener;
+import com.pengrad.telegrambot.model.BotCommand;
 import com.pengrad.telegrambot.model.CallbackQuery;
 import com.pengrad.telegrambot.model.Document;
 import com.pengrad.telegrambot.model.File;
@@ -12,6 +13,7 @@ import com.pengrad.telegrambot.request.AnswerCallbackQuery;
 import com.pengrad.telegrambot.request.GetFile;
 import com.pengrad.telegrambot.request.SendMessage;
 import com.pengrad.telegrambot.request.SendPhoto;
+import com.pengrad.telegrambot.request.SetMyCommands;
 import com.pengrad.telegrambot.response.GetFileResponse;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -133,6 +135,13 @@ public class TelegramBotService {
     }
     private final Map<Long, MultiPhotoSession> multiPhotoSessions = new ConcurrentHashMap<>();
 
+    public static class PendingTextSession {
+        public String text;
+        public String sender;
+        public long updatedAt = System.currentTimeMillis();
+    }
+    private final Map<Long, PendingTextSession> pendingTextSessions = new ConcurrentHashMap<>();
+
     public static class ParsedCertInfo {
         public boolean valid = false;
         public SchoolClass schoolClass;
@@ -186,10 +195,62 @@ public class TelegramBotService {
                 System.err.println("Telegram bot update listener error: " + e.getMessage());
             });
             loadBoundClasses();
+            registerBotCommands();
             System.out.println("Telegram Bot @" + botUsername + " successfully started!");
         } catch (Exception e) {
             System.err.println("Could not start Telegram bot: " + e.getMessage());
         }
+    }
+
+    private void registerBotCommands() {
+        try {
+            bot.execute(new SetMyCommands(
+                    new BotCommand("start", "Bosh menyu"),
+                    new BotCommand("cert", "Sertifikat yuborish shabloni"),
+                    new BotCommand("myclass", "Mening sinfimni tanlash (Starosta)"),
+                    new BotCommand("stats", "Sinfim statistikasi va sertifikatlari"),
+                    new BotCommand("top", "Top o'quvchilar reytingi"),
+                    new BotCommand("cancel", "Oxirgi sertifikatni bekor qilish"),
+                    new BotCommand("help", "Foydalanish yo'riqnomasi")
+            ));
+        } catch (Exception ignored) {}
+    }
+
+    private InlineKeyboardMarkup buildClassInlineKeyboard(String callbackPrefix, SchoolClass highlight, InlineKeyboardButton[] extraFooterRow) {
+        List<SchoolClass> all = classService.getAllClasses();
+        Map<Integer, List<SchoolClass>> byGrade = all.stream().collect(Collectors.groupingBy(SchoolClass::getGrade));
+        List<InlineKeyboardButton[]> rows = new ArrayList<>();
+        for (int grade = 5; grade <= 11; grade++) {
+            List<SchoolClass> list = byGrade.get(grade);
+            if (list != null && !list.isEmpty()) {
+                List<InlineKeyboardButton> row = new ArrayList<>();
+                for (SchoolClass c : list) {
+                    String label = (highlight != null && highlight.getId().equals(c.getId())) ? "✅ " + c.getLegacyCode() : c.getLegacyCode();
+                    row.add(new InlineKeyboardButton(label).callbackData(callbackPrefix + c.getCode()));
+                }
+                rows.add(row.toArray(new InlineKeyboardButton[0]));
+            }
+        }
+        if (extraFooterRow != null && extraFooterRow.length > 0) {
+            rows.add(extraFooterRow);
+        }
+        return new InlineKeyboardMarkup(rows.toArray(new InlineKeyboardButton[0][]));
+    }
+
+    private boolean hasDuplicateCert(Long studentId, String title, String score) {
+        if (studentId == null || title == null) return false;
+        String normTitle = FuzzyMatcher.normalize(title);
+        String normScore = FuzzyMatcher.normalize(score != null ? score : "");
+        try {
+            for (Certificate existing : certificateService.getCertificatesByStudent(studentId)) {
+                String exTitle = FuzzyMatcher.normalize(existing.getTitle() != null ? existing.getTitle() : "");
+                String exScore = FuzzyMatcher.normalize(existing.getScore() != null ? existing.getScore() : "");
+                if (exTitle.equals(normTitle) && exScore.equals(normScore)) {
+                    return true;
+                }
+            }
+        } catch (Exception ignored) {}
+        return false;
     }
 
     private void loadBoundClasses() {
@@ -291,7 +352,8 @@ public class TelegramBotService {
             if (t.startsWith("/start")) {
                 sessions.remove(chatId);
                 multiPhotoSessions.remove(chatId);
-                sendWelcome(chatId);
+                pendingTextSessions.remove(chatId);
+                sendWelcome(chatId, sender);
                 return;
             }
             if (t.startsWith("/help")) {
@@ -303,7 +365,7 @@ public class TelegramBotService {
                 return;
             }
             if (t.equalsIgnoreCase("/stats") || t.equalsIgnoreCase("/classes")) {
-                sendClassSelectMenu(chatId);
+                sendSmartStats(chatId, sender);
                 return;
             }
             if (t.equalsIgnoreCase("/myclass") || t.equalsIgnoreCase("/sinfim")) {
@@ -321,12 +383,14 @@ public class TelegramBotService {
             switch (text) {
                 case "📑 Sertifikat yuborish" -> {
                     multiPhotoSessions.remove(chatId);
-                    startCertWizard(chatId);
+                    pendingTextSessions.remove(chatId);
+                    startCertWizard(chatId, sender);
                     return;
                 }
                 case "👤 O'quvchi rasmini yuklash" -> {
                     multiPhotoSessions.remove(chatId);
-                    startPhotoWizard(chatId);
+                    pendingTextSessions.remove(chatId);
+                    startPhotoWizard(chatId, sender);
                     return;
                 }
                 case "🏫 Mening sinfim" -> {
@@ -334,7 +398,7 @@ public class TelegramBotService {
                     return;
                 }
                 case "📊 Sinfim statistikasi" -> {
-                    sendClassSelectMenu(chatId);
+                    sendSmartStats(chatId, sender);
                     return;
                 }
                 case "🏆 Top o'quvchilar" -> {
@@ -348,6 +412,7 @@ public class TelegramBotService {
                 case "❌ Bekor qilish" -> {
                     sessions.remove(chatId);
                     multiPhotoSessions.remove(chatId);
+                    pendingTextSessions.remove(chatId);
                     bot.execute(new SendMessage(chatId, "Jarayon bekor qilindi.").replyMarkup(getMainMenuKeyboard()));
                     return;
                 }
@@ -366,16 +431,21 @@ public class TelegramBotService {
             }
         }
 
-        // 2.1 Expire stale multi-photo sessions (> 30 min idle)
+        // 2.1 Expire stale multi-photo & pending-text sessions
         MultiPhotoSession existingMs = multiPhotoSessions.get(chatId);
         if (existingMs != null && (System.currentTimeMillis() - existingMs.updatedAt) > 30 * 60 * 1000L) {
             multiPhotoSessions.remove(chatId);
             existingMs = null;
         }
+        PendingTextSession pendingTxt = pendingTextSessions.get(chatId);
+        if (pendingTxt != null && (System.currentTimeMillis() - pendingTxt.updatedAt) > 15 * 60 * 1000L) {
+            pendingTextSessions.remove(chatId);
+            pendingTxt = null;
+        }
 
         // 2.2 Template check: /cert alone
         if (text != null && text.trim().matches("(?i)^/certs?(@[a-zA-Z0-9_]+)?$")) {
-            sendCertGuide(chatId);
+            sendCertGuide(chatId, sender);
             return;
         }
 
@@ -408,11 +478,12 @@ public class TelegramBotService {
             return;
         }
 
-        // 7. Single photo/document sent with caption or without caption (merges into existing COLLECTING session!)
+        // 7. Single photo/document sent with caption or without caption (auto-pairs with pending text OR merges into COLLECTING session!)
         if (u.message().photo() != null || u.message().document() != null) {
             String fileUrl = downloadPhotoOrDoc(u);
             if (fileUrl != null) {
                 if (caption != null && !caption.isBlank()) {
+                    pendingTextSessions.remove(chatId);
                     List<String> urls = new ArrayList<>();
                     if (existingMs != null && "COLLECTING".equals(existingMs.mode)) {
                         urls.addAll(existingMs.fileUrls);
@@ -428,19 +499,42 @@ public class TelegramBotService {
                     }
                     return;
                 }
-                // No caption -> append to COLLECTING session so user can send 1, 2, 5, or 20 photos in a row!
+                // Check if user sent certificate text FIRST and now followed up with a photo!
+                if (pendingTxt != null && pendingTxt.text != null && !pendingTxt.text.isBlank()) {
+                    pendingTextSessions.remove(chatId);
+                    List<String> urls = List.of(fileUrl);
+                    boolean ok = handleFastCertSubmission(chatId, pendingTxt.text, urls, sender);
+                    if (!ok) {
+                        storeCollectedPhotos(chatId, sender, urls, false);
+                        sendMd(chatId, "💡 *Rasmingiz saqlab qo'yildi!* Endi yuqoridagi xatoni to'g'rilab matnni qayta yuboring.", getCancelKeyboard());
+                    }
+                    return;
+                }
+                // No caption & no pending text -> append to COLLECTING session so user can send 1, 2, 5, or 20 photos in a row!
                 appendCollectedPhotos(chatId, sender, List.of(fileUrl));
                 return;
             }
         }
 
-        // 8. Text-based certificate submission WITHOUT PHOTO -> REJECT
-        if (text != null && (text.toLowerCase().startsWith("/cert") || text.toLowerCase().contains("sinf:") || looksLikeCertText(text))) {
+        // 8. Text-based certificate submission BEFORE photo -> Save text seamlessly & ask for photo!
+        SchoolClass boundClass = getBoundClassForUser(chatId, sender);
+        if (text != null && looksLikeCertText(text, boundClass)) {
+            PendingTextSession pts = new PendingTextSession();
+            pts.text = text.trim();
+            pts.sender = sender;
+            pts.updatedAt = System.currentTimeMillis();
+            pendingTextSessions.put(chatId, pts);
+
+            InlineKeyboardMarkup clearKb = new InlineKeyboardMarkup(
+                    new InlineKeyboardButton("🗑 Matnni bekor qilish").callbackData("clear_pending_text")
+            );
             sendMd(chatId, """
-                ⚠️ **Sertifikat fotosuratini biriktirish MAJBURIY!**
+                📝 **Ma'lumotlar qabul qilindi!**
                 
-                Sertifikatni ro'yxatdan o'tkazish uchun fotosuratni yuklash shart. Iltimos, sertifikat rasmini (yoki rasmlarini) biriktirib, uning izohiga (caption) ma'lumotlarni yozing yoki avval rasmlarni botga tashlang.
-                """, getMainMenuKeyboard());
+                📸 Endi sertifikat rasmini (yoki rasmlarini albom qilib) yuboring — ular yuqoridagi matningizga **avtomatik biriktirilib** darhol saqlanadi!
+                
+                💡 *Izoh (caption) yozishingiz shart emas, shunchaki rasmni tashlang.*
+                """, clearKb);
             return;
         }
 
@@ -588,6 +682,7 @@ public class TelegramBotService {
 
             // 1. If caption was provided
             if (buf.caption != null && !buf.caption.isBlank()) {
+                pendingTextSessions.remove(buf.chatId);
                 List<String> allUrls = new ArrayList<>();
                 MultiPhotoSession existing = multiPhotoSessions.get(buf.chatId);
                 if (existing != null && "COLLECTING".equals(existing.mode)
@@ -607,6 +702,19 @@ public class TelegramBotService {
                 return;
             }
 
+            // 1.5 If user sent certificate text FIRST and now sent an album without caption -> auto-pair!
+            PendingTextSession pendingTxt = pendingTextSessions.get(buf.chatId);
+            if (pendingTxt != null && (System.currentTimeMillis() - pendingTxt.updatedAt) <= 15 * 60 * 1000L
+                    && pendingTxt.text != null && !pendingTxt.text.isBlank()) {
+                pendingTextSessions.remove(buf.chatId);
+                boolean ok = handleFastCertSubmission(buf.chatId, pendingTxt.text, fileUrls, buf.sender);
+                if (!ok) {
+                    storeCollectedPhotos(buf.chatId, buf.sender, fileUrls, false);
+                    sendMd(buf.chatId, "💡 **Barcha " + fileUrls.size() + " ta rasmingiz saqlab qo'yildi!** Xatoni to'g'rilab matnni qayta yuboring.", getCancelKeyboard());
+                }
+                return;
+            }
+
             // 2. If NO caption was provided -> append to COLLECTING session (merges >10 photo batches seamlessly!)
             appendCollectedPhotos(buf.chatId, buf.sender, fileUrls);
 
@@ -622,20 +730,137 @@ public class TelegramBotService {
         }
         long chatId = cb.message().chat().id();
         String data = cb.data();
+        String sender = cb.from() != null && cb.from().username() != null
+                ? "@" + cb.from().username()
+                : (cb.from() != null && cb.from().firstName() != null ? cb.from().firstName() : "User");
         bot.execute(new AnswerCallbackQuery(cb.id()));
+
+        if (data == null) return;
 
         if ("cancel_last_cert".equals(data)) {
             handleCancelLastCert(chatId);
             return;
         }
 
-        if (data != null && data.startsWith("set_my_class_")) {
+        if ("clear_pending_text".equals(data)) {
+            pendingTextSessions.remove(chatId);
+            bot.execute(new SendMessage(chatId, "🗑 Saqlangan matn bekor qilindi.").replyMarkup(getMainMenuKeyboard()));
+            return;
+        }
+
+        if ("show_cert_templates".equals(data)) {
+            sessions.remove(chatId);
+            sendCertGuide(chatId, sender);
+            return;
+        }
+
+        if ("open_my_class".equals(data)) {
+            sendMyClassMenu(chatId, sender);
+            return;
+        }
+
+        if ("pick_stats_class".equals(data)) {
+            sendClassSelectMenu(chatId, sender);
+            return;
+        }
+
+        if (data.startsWith("view_cls_certs_")) {
+            String code = data.substring("view_cls_certs_".length());
+            SchoolClass sc = FuzzyMatcher.matchClass(code, classService.getAllClasses());
+            if (sc != null) sendClassCertificatesList(chatId, sc);
+            return;
+        }
+
+        if (data.startsWith("view_cls_")) {
+            String code = data.substring("view_cls_".length());
+            SchoolClass sc = FuzzyMatcher.matchClass(code, classService.getAllClasses());
+            if (sc != null) sendClassStudentsDetails(chatId, sc);
+            return;
+        }
+
+        if ("wiz_restart".equals(data)) {
+            multiPhotoSessions.remove(chatId);
+            pendingTextSessions.remove(chatId);
+            startCertWizard(chatId, sender);
+            return;
+        }
+
+        if ("wiz_pick_class".equals(data)) {
+            UserSession s = sessions.computeIfAbsent(chatId, k -> {
+                UserSession ns = new UserSession();
+                ns.mode = "CERT";
+                return ns;
+            });
+            s.step = "AWAIT_CLASS";
+            SchoolClass bound = getBoundClassForUser(chatId, sender);
+            InlineKeyboardMarkup kb = buildClassInlineKeyboard("wiz_cls_", bound, null);
+            sendMd(chatId, "🏫 **Qaysi sinf uchun sertifikat kiritamiz?**\nPastdan sinfni bosing (yoki sinf kodini yozing):", kb);
+            return;
+        }
+
+        if (data.startsWith("wiz_cls_")) {
+            String code = data.substring("wiz_cls_".length());
+            SchoolClass sc = FuzzyMatcher.matchClass(code, classService.getAllClasses());
+            if (sc != null) {
+                UserSession s = sessions.computeIfAbsent(chatId, k -> {
+                    UserSession ns = new UserSession();
+                    ns.mode = "CERT";
+                    return ns;
+                });
+                proceedWizardAfterClassSelected(chatId, sc, s);
+            }
+            return;
+        }
+
+        if (data.startsWith("wiz_st_")) {
+            UserSession s = sessions.get(chatId);
+            if (s != null && s.schoolClass != null) {
+                try {
+                    long stId = Long.parseLong(data.substring("wiz_st_".length()));
+                    Student st = studentService.getStudentById(stId);
+                    if (st != null) {
+                        proceedWizardAfterStudentSelected(chatId, st, s);
+                        return;
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+            bot.execute(new SendMessage(chatId, "⚠️ Sessiya vaqti tugagan. Qaytadan boshlang.").replyMarkup(getMainMenuKeyboard()));
+            return;
+        }
+
+        if (data.startsWith("wiz_cat_")) {
+            UserSession s = sessions.get(chatId);
+            if (s != null && s.student != null) {
+                String cat = data.substring("wiz_cat_".length());
+                proceedWizardAfterCategorySelected(chatId, cat, s);
+            }
+            return;
+        }
+
+        if (data.startsWith("wiz_title_")) {
+            UserSession s = sessions.get(chatId);
+            if (s != null && s.student != null) {
+                String title = data.substring("wiz_title_".length());
+                proceedWizardAfterTitleSelected(chatId, title, s);
+            }
+            return;
+        }
+
+        if (data.startsWith("wiz_score_")) {
+            UserSession s = sessions.get(chatId);
+            if (s != null && s.student != null) {
+                String score = data.substring("wiz_score_".length());
+                s.score = score;
+                s.step = "AWAIT_PHOTO";
+                sendMd(chatId, "📸 **Oxirgi qadam!** Endi **" + s.student.getFullName() + "** ning *" + s.title + " (" + s.score + ")* sertifikat rasmini yuboring:", getCancelKeyboard());
+            }
+            return;
+        }
+
+        if (data.startsWith("set_my_class_")) {
             String classCode = data.substring("set_my_class_".length());
             SchoolClass matched = FuzzyMatcher.matchClass(classCode, classService.getAllClasses());
             if (matched != null) {
-                String sender = cb.from() != null && cb.from().username() != null
-                        ? "@" + cb.from().username()
-                        : (cb.from() != null && cb.from().firstName() != null ? cb.from().firstName() : "User");
                 bindClassToUser(chatId, matched, sender);
                 sendMd(chatId, String.format("""
                     ✅ **Sinfingiz muvaffaqiyatli belgilandi!**
@@ -671,7 +896,6 @@ public class TelegramBotService {
 
         if ("album_one_student".equals(data)) {
             ms.mode = "ONE_STUDENT";
-            String sender = cb.from() != null && cb.from().username() != null ? "@" + cb.from().username() : "";
             SchoolClass bound = getBoundClassForUser(chatId, sender);
             String ex = bound != null
                     ? "`Jasur Karimov IELTS 7.5`\nyoki:\n`Jasur Karimov`\n`1. IELTS 7.5`\n`2. SAT 1400`"
@@ -686,6 +910,11 @@ public class TelegramBotService {
         } else if ("album_skip_photo".equals(data)) {
             if ("EACH_STUDENT".equals(ms.mode)) {
                 ms.currentIndex++;
+                askNextPhotoInQueue(chatId, ms);
+            }
+        } else if ("album_finish_now".equals(data)) {
+            if ("EACH_STUDENT".equals(ms.mode)) {
+                ms.currentIndex = ms.fileUrls.size();
                 askNextPhotoInQueue(chatId, ms);
             }
         }
@@ -712,9 +941,16 @@ public class TelegramBotService {
         String prompt = String.format("📌 **%d / %d rasm**:\nUshbu sertifikat kimniki? (O'quvchi va natijasi)\nNamuna: %s",
                 (ms.currentIndex + 1), ms.fileUrls.size(), ex);
 
-        InlineKeyboardMarkup skipMarkup = new InlineKeyboardMarkup(
-                new InlineKeyboardButton("⏭ Bu rasmni o'tkazib yuborish").callbackData("album_skip_photo")
-        );
+        InlineKeyboardMarkup skipMarkup = ms.savedCertIds.isEmpty()
+                ? new InlineKeyboardMarkup(
+                        new InlineKeyboardButton("⏭ O'tkazib yuborish").callbackData("album_skip_photo")
+                )
+                : new InlineKeyboardMarkup(
+                        new InlineKeyboardButton[]{
+                                new InlineKeyboardButton("⏭ O'tkazib yuborish").callbackData("album_skip_photo"),
+                                new InlineKeyboardButton("✅ Shu yerda yakunlash (" + ms.savedCertIds.size() + ")").callbackData("album_finish_now")
+                        }
+                );
 
         try {
             java.io.File diskFile = getDiskFileFromUrl(fileUrl);
@@ -765,34 +1001,51 @@ public class TelegramBotService {
         return new java.io.File(uploadDir, fileName);
     }
 
-    private boolean looksLikeCertText(String text) {
+    private boolean looksLikeCertText(String text, SchoolClass boundClass) {
         if (text == null || text.isBlank()) return false;
         String t = text.trim();
-        return t.matches("(?i)^(5|6|7|8|9|10|11)\\s*[-_ ]?\\s*([0-9]{2}\\s*[-_ ]?\\s*)?[a-zA-Zа-яА-ЯёЁ].*");
+        String lower = t.toLowerCase(Locale.ROOT).replace('‘', '\'').replace('’', '\'').replace('ʻ', '\'').replace('ʼ', '\'');
+        if (lower.startsWith("/cert") || lower.contains("sinf:") || lower.contains("o'quvchi:") || lower.contains("oquvchi:") || lower.contains("sertifikat:")) {
+            return true;
+        }
+        if (t.matches("(?s)^(?i)(5|6|7|8|9|10|11)\\s*[-_ ]?\\s*([0-9]{2}\\s*[-_ ]?\\s*)?[a-zA-Zа-яА-ЯёЁ].*")) {
+            return true;
+        }
+        // Also recognize student + cert text without class prefix (e.g. "Jasur Karimov IELTS 7.5" or "1. Jasur Karimov - SAT 1400")
+        String firstLine = t.split("\r?\n")[0].replaceFirst("^[0-9]+[.)\\-:]\\s*", "").replaceFirst("^[-*•]\\s*", "").trim();
+        String[] scParts = splitStudentAndCert(firstLine);
+        if (!scParts[1].isBlank() && isValidStudentName(scParts[0])) {
+            return true;
+        }
+        return false;
     }
 
-    private void sendCertGuide(long chatId) {
-        String msg = """
-            📋 **Sertifikat yuborish bo'yicha qulay shablon:**
+    private void sendCertGuide(long chatId, String sender) {
+        SchoolClass bound = getBoundClassForUser(chatId, sender);
+        String clsPrefix = bound != null ? "" : "9-B ";
+        String clsHeader = bound != null ? "" : "/certs 9-B\n";
+        String boundNote = bound != null
+                ? "🏫 *Sinfingiz avtomatik tanlangan:* **" + bound.getCode() + " (" + bound.getLegacyCode() + ")**\n\n"
+                : "";
+        String msg = boundNote + String.format("""
+            📋 **Sertifikat yuborishning eng qulay usullari:**
 
-            1️⃣ **Bitta sertifikat (Ustun shaklida):**
-            `/cert`
-            `Sinf: 9-B`
-            `O'quvchi: [Familiya Ism]`
+            1️⃣ **Eng tez (1 qator — rasm bilan yoki rasmdan oldin/keyin):**
+            `%sJasur Karimov IELTS 7.5`
+
+            2️⃣ **👥 Ko'p o'quvchi bir martada (Albom + Ro'yxat):**
+            `%s1. Jasur Karimov - IELTS 7.5`
+            `2. Malika Olimova - SAT 1400`
+            `3. Ali Valiyev - Milliy B2`
+
+            3️⃣ **Ustun shaklida (1 ta yoki bir nechta blok):**
+            `Sinf: %s`
+            `O'quvchi: Jasur Karimov`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
-            2️⃣ **Bitta sertifikat (Qisqa format):**
-            `9-B [Familiya Ism] IELTS 7.5`
-
-            3️⃣ **👥 Bir nechta o'quvchini bir martada yuborish (Starostalar uchun):**
-            `/certs 9-B`
-            `1. [Familiya Ism] - IELTS 7.5`
-            `2. [Familiya Ism] - SAT 1400`
-            `3. [Familiya Ism] - Milliy B2`
-
-            💡 *Faqat fotosuratning o'zini yuborsangiz ham, bot sizdan o'quvchi ismini so'rab oladi.*
-            """;
+            💡 *Xohlasangiz avval rasmlarni tashlang, xohlasangiz avval matnni yuboring — bot o'zi avtomatik bog'lab saqlaydi!*
+            """, clsPrefix, clsHeader, bound != null ? bound.getLegacyCode() : "9-B");
         sendMd(chatId, msg, getMainMenuKeyboard());
     }
 
@@ -801,6 +1054,8 @@ public class TelegramBotService {
     }
 
     private Long saveParsedCert(long chatId, ParsedCertInfo info, String fileUrl, String sender, boolean sendReply) {
+        boolean possibleDup = hasDuplicateCert(info.student.getId(), info.certTitle, info.score);
+
         Certificate c = new Certificate();
         c.setStudentId(info.student.getId());
         c.setCategory(info.category);
@@ -818,6 +1073,9 @@ public class TelegramBotService {
         }
 
         if (sendReply) {
+            String dupNote = possibleDup
+                    ? "\n⚠️ *Diqqat: ushbu o'quvchida xuddi shunday sertifikat bazada avval ham bor edi. Agar tasodifan ikki marta yuborilgan bo'lsa, quyidagi tugma bilan bekor qiling.*"
+                    : "";
             String msg = String.format("""
                 🎉 **Sertifikat muvaffaqiyatli saqlandi!**
 
@@ -827,9 +1085,7 @@ public class TelegramBotService {
                 • **Ball / Natija:** %s
                 • **Tashkilot:** %s
                 • **Rasm:** %s
-                • **Holati:** Rasmiy monitoring portaliga joylandi ✅
-
-                💡 *Agar biror ma'lumotda xatolik ketgan bo'lsa, uni quyidagi tugma orqali darhol bekor qilishingiz mumkin:*
+                • **Holati:** Rasmiy monitoring portaliga joylandi ✅%s
                 """,
                 info.student.getFullName(),
                 info.schoolClass.getCode(),
@@ -837,11 +1093,15 @@ public class TelegramBotService {
                 info.certTitle,
                 info.score,
                 info.issuer,
-                (fileUrl != null && !fileUrl.isBlank()) ? "Biriktirildi 📸" : "Biriktirilmadi (faqat matn)"
+                (fileUrl != null && !fileUrl.isBlank()) ? "Biriktirildi 📸" : "Biriktirilmadi (faqat matn)",
+                dupNote
             );
 
             InlineKeyboardMarkup cancelMarkup = new InlineKeyboardMarkup(
-                new InlineKeyboardButton("❌ Xatolik ketdi (Oxirgisini bekor qilish)").callbackData("cancel_last_cert")
+                new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("❌ Xatolik ketdi (Bekor qilish)").callbackData("cancel_last_cert"),
+                    new InlineKeyboardButton("➕ Yana qo'shish").callbackData("wiz_restart")
+                }
             );
             sendMd(chatId, msg, cancelMarkup);
         }
@@ -963,6 +1223,16 @@ public class TelegramBotService {
             String left = line.substring(0, sep.start()).trim();
             String right = line.substring(sep.end()).trim();
             if (!left.isBlank() && !right.isBlank()) {
+                return new String[]{left, right};
+            }
+        }
+
+        // 1.5 Comma separator when left side is a valid student name (e.g. "Hayot Hayotov, IELTS 7.5")
+        int commaIdx = line.indexOf(',');
+        if (commaIdx > 0) {
+            String left = line.substring(0, commaIdx).trim();
+            String right = line.substring(commaIdx + 1).trim();
+            if (!right.isBlank() && isValidStudentName(left)) {
                 return new String[]{left, right};
             }
         }
@@ -1149,24 +1419,25 @@ public class TelegramBotService {
         return info;
     }
 
-    private void sendWelcome(long chatId) {
-        String msg = """
+    private void sendWelcome(long chatId, String sender) {
+        SchoolClass bound = getBoundClassForUser(chatId, sender);
+        String boundLine = bound != null
+                ? String.format("\n🏫 **Biriktirilgan sinfingiz:** %s (%s)\n", bound.getCode(), bound.getLegacyCode())
+                : "\n💡 *Starosta bo'lsangiz, bir marta «🏫 Mening sinfim» tugmasini bosing — keyin sinfni har gal yozishingiz shart bo'lmaydi!*\n";
+        String sample = bound != null
+                ? "`Jasur Karimov IELTS 7.5`"
+                : "`9-B Jasur Karimov IELTS 7.5`";
+        String msg = String.format("""
             👋 **Assalomu alaykum!**
 
-            Bu **Sergeli TIM (sergelitim.uz)** rasmiy analitika va monitoring Telegram boti.
+            Bu **Sergeli TIM (sergelitim.uz)** rasmiy analitika va monitoring Telegram boti.%s
+            🚀 **Eng tez usul (istalgan tartibda):**
+            • Sertifikat rasmini tashlab, izohiga yozing: %s
+            • Yoki avval 10-20 ta rasmni albom qilib tashlang, keyin ro'yxatni yuboring
+            • Yoki avval matnni yuboring, keyin rasmlarni tashlang — bot o'zi bog'lab saqlaydi!
 
-            📌 **Bot imkoniyatlari:**
-            • 📜 Xalqaro va respublika sertifikatlarini yuborish (IELTS, CEFR, SAT, IT, Fan olimpiadalari)
-            • 👤 O'quvchining shaxsiy ishi uchun fotosuratini biriktirish
-            • 📊 Sinf statistikasi va o'quvchilar ro'yxatini ko'rish
-            • 🏆 Maktab bo'yicha eng yaxshi natijalar reytingi
-
-            🚀 **Tezkor boshlash:**
-            Sertifikat rasmini tashlang va izohiga yozing:
-            `9-B [Familiya Ism] IELTS 7.5`
-
-            *(Yoki quyidagi tugmalardan birini tanlang)*
-            """;
+            👇 *Yoki quyidagi tugmalardan birini tanlang:*
+            """, boundLine, sample);
         sendMd(chatId, msg, getMainMenuKeyboard());
     }
 
@@ -1174,34 +1445,34 @@ public class TelegramBotService {
         String msg = """
             📖 **Sergeli TIM — Botdan foydalanish yo'riqnomasi:**
 
-            🔹 **1-usul: Ustun ko'rinishida (Tavsiya etiladi):**
-            Sertifikat fotosuratini biriktirib, izohiga quyidagicha yozing:
-            `/cert`
+            🔹 **1-usul: Bir qatorli qisqa format (Eng tez):**
+            Rasm bilan (yoki rasmdan oldin/keyin):
+            `9-B Jasur Karimov IELTS 7.5`
+            *(Sinfingiz belgilangan bo'lsa: `Jasur Karimov IELTS 7.5`)*
+
+            🔹 **2-usul: 👥 Ko'p o'quvchi bir martada (Starostalar uchun):**
+            Rasmlarni albom qilib yuboring (10+ rasm ham ketma-ket yig'iladi), keyin ro'yxatni yuboring:
+            `/certs 9-B`
+            `1. Jasur Karimov - IELTS 7.5`
+            `2. Malika Olimova - SAT 1400`
+            `3. Ali Valiyev - Milliy B2`
+
+            🔹 **3-usul: Ustun shaklida (1 ta yoki bir nechta blok):**
             `Sinf: 9-B`
-            `O'quvchi: [Familiya Ism]`
+            `O'quvchi: Jasur Karimov`
             `Sertifikat: IELTS 7.5`
             `Ball: 7.5`
 
-            🔹 **2-usul: Bir qatorli qisqa format (Eng tez):**
-            `9-B [Familiya Ism] IELTS 7.5`
-
-            🔹 **3-usul: 👥 Butun sinf / Bir nechta o'quvchi (Starostalar uchun):**
-            Rasmlarni biriktirib (albom shaklida), izohiga yozing:
-            `/certs 9-B`
-            `1. [Familiya Ism] - IELTS 7.5`
-            `2. [Familiya Ism] - SAT 1400`
-            `3. [Familiya Ism] - Milliy B2`
-
             🔹 **4-usul: 👤 Bitta o'quvchining bir nechta sertifikati:**
-            `/cert 9-B [Familiya Ism]`
+            `/cert 9-B Jasur Karimov`
             `1. IELTS 7.5`
             `2. SAT 1400`
 
-            🔹 **5-usul: Shunchaki rasmni tashlash:**
-            Fotosuratni izohsiz tashlasangiz, bot sizdan ma'lumotlarni so'rab oladi.
+            🔹 **5-usul: Tugmalar orqali bosqichma-bosqich:**
+            «📑 Sertifikat yuborish» tugmasini bosing — sinf, o'quvchi, yo'nalish va ballni tugmalar orqali tez tanlaysiz.
 
-            🔹 **6-usul: O'quvchining shaxsiy fotosurati:**
-            `/photo 9-B [Familiya Ism]`
+            🔹 **6-usul: O'quvchi shaxsiy rasmi:**
+            `/photo 9-B Jasur Karimov`
             """;
         sendMd(chatId, msg, getMainMenuKeyboard());
     }
@@ -1218,48 +1489,184 @@ public class TelegramBotService {
         return new ReplyKeyboardMarkup(new KeyboardButton("❌ Bekor qilish")).resizeKeyboard(true);
     }
 
-    private void startCertWizard(long chatId) {
-        String msg = """
-            📑 **Sertifikatni tezkor yuborish usullari:**
-
-            1️⃣ **Rasm va tayyor shablon bilan (Bitta o'quvchi):**
-            Sertifikat fotosuratini biriktirib, izohiga yozing:
-            `/cert`
-            `Sinf: 9-B`
-            `O'quvchi: [Familiya Ism]`
-            `Sertifikat: IELTS 7.5`
-            `Ball: 7.5`
-
-            2️⃣ **Qisqa ko'rinishda (Eng tez):**
-            `9-B [Familiya Ism] IELTS 7.5`
-
-            3️⃣ **👥 Bir nechta o'quvchini bir martada yuborish (Starostalar uchun):**
-            Bir nechta rasmni biriktirib izohiga yozing:
-            `/certs 9-B`
-            `1. [Familiya Ism] - IELTS 7.5`
-            `2. [Familiya Ism] - SAT 1400`
-            `3. [Familiya Ism] - Milliy B2`
-
-            4️⃣ **Avval rasmni yuborish:**
-            Rasmni shunchaki tashlang, bot sizdan ma'lumotlarni so'rab oladi.
-
-            👇 *Yoki hozir sinfni yozing (masalan: `9-B`):*
-            """;
+    private void startCertWizard(long chatId, String sender) {
         UserSession s = new UserSession();
         s.mode = "CERT";
         s.step = "AWAIT_CLASS";
         sessions.put(chatId, s);
-        sendMd(chatId, msg, getCancelKeyboard());
+
+        SchoolClass bound = getBoundClassForUser(chatId, sender);
+        if (bound != null) {
+            InlineKeyboardMarkup kb = new InlineKeyboardMarkup(
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("✅ Mening sinfim: " + bound.getLegacyCode()).callbackData("wiz_cls_" + bound.getCode())
+                    },
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("🏫 Boshqa sinf tanlash").callbackData("wiz_pick_class"),
+                            new InlineKeyboardButton("📋 Tezkor shablonlar").callbackData("show_cert_templates")
+                    }
+            );
+            sendMd(chatId, String.format("""
+                📑 **Sertifikat kiritish (1-qadam: Sinf)**
+
+                🏫 Biriktirilgan sinfingiz: **%s** (%s)
+                👇 Tugmani bosib davom eting, boshqa sinf tanlang yoki to'g'ridan-to'g'ri sertifikat rasmini tashlang:
+                """, bound.getCode(), bound.getLegacyCode()), kb);
+        } else {
+            InlineKeyboardMarkup kb = buildClassInlineKeyboard("wiz_cls_", null,
+                    new InlineKeyboardButton[]{new InlineKeyboardButton("📋 Tezkor shablonlar (Ko'p sertifikat)").callbackData("show_cert_templates")});
+            sendMd(chatId, """
+                📑 **Sertifikat kiritish (1-qadam: Sinfni tanlang)**
+
+                👇 Pastdan sinfni bosing (yoki sinf kodini yozing, yoxud to'g'ridan-to'g'ri rasm tashlang):
+                """, kb);
+        }
     }
 
-    private void startPhotoWizard(long chatId) {
+    private void startPhotoWizard(long chatId, String sender) {
         UserSession s = new UserSession();
         s.mode = "STUDENT_PHOTO";
         s.step = "AWAIT_CLASS";
         sessions.put(chatId, s);
 
-        String msg = "👤 O'quvchi rasmini biriktirish:\n1-qadam: O'quvchi qaysi sinfda o'qiydi? (masalan: `9-B` yoki `9-02-A`):";
-        sendMd(chatId, msg, getCancelKeyboard());
+        SchoolClass bound = getBoundClassForUser(chatId, sender);
+        InlineKeyboardMarkup kb = buildClassInlineKeyboard("wiz_cls_", bound, null);
+        sendMd(chatId, "👤 **O'quvchi rasmini biriktirish (1-qadam)**\nO'quvchi qaysi sinfda o'qiydi? Pastdan bosing yoki yozing (masalan: `9-B`):", kb);
+    }
+
+    private void proceedWizardAfterClassSelected(long chatId, SchoolClass matched, UserSession session) {
+        session.schoolClass = matched;
+        session.step = "AWAIT_STUDENT";
+
+        List<Student> students = studentService.getStudentsByClassId(matched.getId());
+        List<InlineKeyboardButton[]> rows = new ArrayList<>();
+        int maxBtns = Math.min(students.size(), 24);
+        for (int i = 0; i < maxBtns; i += 2) {
+            if (i + 1 < maxBtns) {
+                rows.add(new InlineKeyboardButton[]{
+                        new InlineKeyboardButton(students.get(i).getFullName()).callbackData("wiz_st_" + students.get(i).getId()),
+                        new InlineKeyboardButton(students.get(i + 1).getFullName()).callbackData("wiz_st_" + students.get(i + 1).getId())
+                });
+            } else {
+                rows.add(new InlineKeyboardButton[]{
+                        new InlineKeyboardButton(students.get(i).getFullName()).callbackData("wiz_st_" + students.get(i).getId())
+                });
+            }
+        }
+
+        String msg = String.format("✅ Sinf: **%s (%s)**\n\n📌 **2-qadam:** %s\n*(Yangi o'quvchi bo'lsa, to'liq familiya va ismini yozib yuboring — masalan: `Jasur Karimov`)*",
+                matched.getCode(), matched.getLegacyCode(),
+                students.isEmpty() ? "O'quvchining familiyasi va ismini yozing:" : "Pastdan o'quvchini bosing yoki yangi ism yozing:");
+        if (!rows.isEmpty()) {
+            sendMd(chatId, msg, new InlineKeyboardMarkup(rows.toArray(new InlineKeyboardButton[0][])));
+        } else {
+            sendMd(chatId, msg, getCancelKeyboard());
+        }
+    }
+
+    private void proceedWizardAfterStudentSelected(long chatId, Student matched, UserSession session) {
+        session.student = matched;
+        if ("STUDENT_PHOTO".equals(session.mode)) {
+            session.step = "AWAIT_STUDENT_PHOTO";
+            sendMd(chatId, "📸 Endi **" + matched.getFullName() + "** ning shaxsiy rasmini yuboring (foto yoki fayl):", getCancelKeyboard());
+        } else {
+            session.step = "AWAIT_CATEGORY";
+            InlineKeyboardMarkup kb = new InlineKeyboardMarkup(
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("🇬🇧 IELTS").callbackData("wiz_cat_IELTS"),
+                            new InlineKeyboardButton("📜 CEFR / Milliy").callbackData("wiz_cat_CEFR")
+                    },
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("🇺🇸 SAT").callbackData("wiz_cat_SAT"),
+                            new InlineKeyboardButton("💻 IT / Dasturlash").callbackData("wiz_cat_IT")
+                    },
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("🥇 Olimpiada").callbackData("wiz_cat_OLIMPIADA"),
+                            new InlineKeyboardButton("📚 Fan / Boshqa").callbackData("wiz_cat_FAN")
+                    }
+            );
+            sendMd(chatId, "✅ O'quvchi: **" + matched.getFullName() + "**\n\n📌 **3-qadam:** Sertifikat yo'nalishini tanlang (yoki yozing):", kb);
+        }
+    }
+
+    private void proceedWizardAfterCategorySelected(long chatId, String category, UserSession session) {
+        session.category = category;
+        session.step = "AWAIT_TITLE";
+
+        InlineKeyboardMarkup kb = switch (category) {
+            case "IELTS" -> new InlineKeyboardMarkup(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("IELTS Academic").callbackData("wiz_title_IELTS Academic"),
+                    new InlineKeyboardButton("IELTS General").callbackData("wiz_title_IELTS General")
+            });
+            case "CEFR" -> new InlineKeyboardMarkup(
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("Milliy sertifikat").callbackData("wiz_title_Milliy sertifikat"),
+                            new InlineKeyboardButton("CEFR Ingliz tili").callbackData("wiz_title_CEFR Ingliz tili")
+                    },
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("Milliy Matematika").callbackData("wiz_title_Milliy sertifikat Matematika"),
+                            new InlineKeyboardButton("Milliy Ona tili").callbackData("wiz_title_Milliy sertifikat Ona tili")
+                    }
+            );
+            case "SAT" -> new InlineKeyboardMarkup(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("SAT").callbackData("wiz_title_SAT")
+            });
+            case "IT" -> new InlineKeyboardMarkup(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("Python").callbackData("wiz_title_Python sertifikati"),
+                    new InlineKeyboardButton("Front-End").callbackData("wiz_title_Front-End sertifikati"),
+                    new InlineKeyboardButton("IT Park").callbackData("wiz_title_IT Park sertifikati")
+            });
+            case "OLIMPIADA" -> new InlineKeyboardMarkup(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("Tuman olimpiadasi").callbackData("wiz_title_Tuman fan olimpiadasi"),
+                    new InlineKeyboardButton("Shahar olimpiadasi").callbackData("wiz_title_Shahar fan olimpiadasi"),
+                    new InlineKeyboardButton("Respublika olimpiadasi").callbackData("wiz_title_Respublika olimpiadasi")
+            });
+            default -> null;
+        };
+
+        String msg = "📌 **4-qadam:** Sertifikat nomini tanlang yoki o'zingiz yozing (masalan: `IELTS Academic`, `Matematika olimpiadasi`):";
+        sendMd(chatId, msg, kb != null ? kb : getCancelKeyboard());
+    }
+
+    private void proceedWizardAfterTitleSelected(long chatId, String title, UserSession session) {
+        session.title = title;
+        session.step = "AWAIT_SCORE";
+
+        InlineKeyboardMarkup kb = switch (session.category != null ? session.category : "") {
+            case "IELTS" -> new InlineKeyboardMarkup(
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("6.0").callbackData("wiz_score_6.0"),
+                            new InlineKeyboardButton("6.5").callbackData("wiz_score_6.5"),
+                            new InlineKeyboardButton("7.0").callbackData("wiz_score_7.0")
+                    },
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("7.5").callbackData("wiz_score_7.5"),
+                            new InlineKeyboardButton("8.0").callbackData("wiz_score_8.0"),
+                            new InlineKeyboardButton("8.5").callbackData("wiz_score_8.5")
+                    }
+            );
+            case "CEFR" -> new InlineKeyboardMarkup(
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("B1").callbackData("wiz_score_B1"),
+                            new InlineKeyboardButton("B2").callbackData("wiz_score_B2"),
+                            new InlineKeyboardButton("B2+").callbackData("wiz_score_B2+")
+                    },
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("C1").callbackData("wiz_score_C1"),
+                            new InlineKeyboardButton("A+").callbackData("wiz_score_A+"),
+                            new InlineKeyboardButton("A").callbackData("wiz_score_A")
+                    }
+            );
+            case "OLIMPIADA", "FAN" -> new InlineKeyboardMarkup(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("🥇 1-o'rin").callbackData("wiz_score_1-o'rin"),
+                    new InlineKeyboardButton("🥈 2-o'rin").callbackData("wiz_score_2-o'rin"),
+                    new InlineKeyboardButton("🥉 3-o'rin").callbackData("wiz_score_3-o'rin")
+            });
+            default -> null;
+        };
+
+        String msg = "📌 **5-qadam:** Olingan ball yoki natijani tanlang yoki yozing (masalan: `7.5`, `1450`, `B2`, `1-o'rin`):";
+        sendMd(chatId, msg, kb != null ? kb : getCancelKeyboard());
     }
 
     private void handleWizardStep(long chatId, String text, Update u, UserSession session, String sender) {
@@ -1269,29 +1676,14 @@ public class TelegramBotService {
             case "AWAIT_CLASS" -> {
                 SchoolClass matched = FuzzyMatcher.matchClass(text, allClasses);
                 if (matched == null) {
-                    bot.execute(new SendMessage(chatId, "⚠️ Bunday sinf topilmadi. Qaytadan tekshirib kiriting (masalan: `9-B`, `11-G`, `7-01-A`):"));
+                    sendMd(chatId, "⚠️ Bunday sinf topilmadi. Qaytadan tekshirib kiriting (masalan: `9-B`, `11-G`, `7-01-A`):");
                     return;
                 }
-                session.schoolClass = matched;
-                session.step = "AWAIT_STUDENT";
-
-                List<Student> students = studentService.getStudentsByClassId(matched.getId());
-                StringBuilder sb = new StringBuilder();
-                sb.append("✅ Sinf tanlandi: **").append(matched.getCode())
-                  .append(" (").append(matched.getLegacyCode()).append(")**\n\n");
-                sb.append("📌 2-qadam: O'quvchining familiyasi va ismini kiriting:");
-
-                if (!students.isEmpty()) {
-                    sb.append("\n\n*Ushbu sinfdagi mavjud o'quvchilar:*");
-                    for (Student st : students) {
-                        sb.append("\n• ").append(st.getFullName());
-                    }
-                }
-                sendMd(chatId, sb.toString());
+                proceedWizardAfterClassSelected(chatId, matched, session);
             }
             case "AWAIT_STUDENT" -> {
                 if (!isValidStudentName(text)) {
-                    bot.execute(new SendMessage(chatId, "⚠️ O'quvchining haqiqiy F.I.SH. (ism va familiyasi) noto'g'ri kiritildi.\nIltimos, haqiqiy familiya va ismni to'liq kiriting (masalan: `Jasur Karimov`):"));
+                    sendMd(chatId, "⚠️ O'quvchining haqiqiy F.I.SH. (ism va familiyasi) noto'g'ri kiritildi.\nIltimos, haqiqiy familiya va ismni to'liq kiriting (masalan: `Jasur Karimov`):");
                     return;
                 }
                 List<Student> students = studentService.getStudentsByClassId(session.schoolClass.getId());
@@ -1305,16 +1697,7 @@ public class TelegramBotService {
                     newS.setGender("ERKAK");
                     matched = studentService.saveStudent(newS);
                 }
-                session.student = matched;
-
-                if ("STUDENT_PHOTO".equals(session.mode)) {
-                    session.step = "AWAIT_STUDENT_PHOTO";
-                    bot.execute(new SendMessage(chatId, "📸 Endi " + matched.getFullName() + " ning shaxsiy rasmini yuboring (fayl yoki fotosurat sifatida):"));
-                } else {
-                    session.step = "AWAIT_CATEGORY";
-                    String msg = "📌 3-qadam: Sertifikat yo'nalishini kiriting yoki tanlang:\n(IELTS, CEFR, SAT, IT, OLIMPIADA, FAN, BOSHQA)";
-                    bot.execute(new SendMessage(chatId, msg));
-                }
+                proceedWizardAfterStudentSelected(chatId, matched, session);
             }
             case "AWAIT_STUDENT_PHOTO" -> {
                 String photoUrl = downloadPhotoOrDoc(u);
@@ -1328,19 +1711,15 @@ public class TelegramBotService {
                         .replyMarkup(getMainMenuKeyboard()));
             }
             case "AWAIT_CATEGORY" -> {
-                session.category = FuzzyMatcher.matchCategory(text);
-                session.step = "AWAIT_TITLE";
-                bot.execute(new SendMessage(chatId, "📌 4-qadam: Sertifikatning to'liq nomini kiriting (masalan: `IELTS Academic`, `Front-End sertifikati`):"));
+                proceedWizardAfterCategorySelected(chatId, FuzzyMatcher.matchCategory(text), session);
             }
             case "AWAIT_TITLE" -> {
-                session.title = text.trim();
-                session.step = "AWAIT_SCORE";
-                bot.execute(new SendMessage(chatId, "📌 5-qadam: Olingan ball yoki natijani kiriting (masalan: `7.5`, `1400`, `1-o'rin`, `C1`):"));
+                proceedWizardAfterTitleSelected(chatId, text.trim(), session);
             }
             case "AWAIT_SCORE" -> {
                 session.score = text.trim();
                 session.step = "AWAIT_PHOTO";
-                bot.execute(new SendMessage(chatId, "📌 6-qadam: Sertifikatning fotosuratini yuboring (yuklash MAJBURIY):"));
+                sendMd(chatId, "📸 **6-qadam (Oxirgi):** Endi sertifikatning fotosuratini yuboring (yuklash MAJBURIY):", getCancelKeyboard());
             }
             case "AWAIT_PHOTO" -> {
                 String fileUrl = downloadPhotoOrDoc(u);
@@ -1349,14 +1728,19 @@ public class TelegramBotService {
                     return;
                 }
 
+                String cat = session.category != null ? session.category : "BOSHQA";
+                String title = session.title != null ? session.title : "Sertifikat";
+                String score = session.score != null ? session.score : "-";
+                boolean possibleDup = hasDuplicateCert(session.student.getId(), title, score);
+
                 Certificate cert = new Certificate();
                 cert.setStudentId(session.student.getId());
-                cert.setCategory(session.category != null ? session.category : "BOSHQA");
-                cert.setTitle(session.title != null ? session.title : "Sertifikat");
-                cert.setScore(session.score != null ? session.score : "");
-                cert.setIssuer("Sergeli TIM");
+                cert.setCategory(cat);
+                cert.setTitle(title);
+                cert.setScore(score);
+                cert.setIssuer(inferIssuer(cat, title));
                 cert.setIssueDate(java.time.LocalDate.now().toString());
-                cert.setFileUrl(fileUrl != null ? fileUrl : "");
+                cert.setFileUrl(fileUrl);
                 cert.setVerified(true);
                 cert.setSubmittedBy(sender);
 
@@ -1366,6 +1750,7 @@ public class TelegramBotService {
                 }
                 sessions.remove(chatId);
 
+                String dupNote = possibleDup ? "\n⚠️ *Diqqat: shunga o'xshash sertifikat bazada avval ham bor edi.*" : "";
                 String success = String.format("""
                     🎉 **Sertifikat muvaffaqiyatli qabul qilindi!**
                     
@@ -1374,16 +1759,23 @@ public class TelegramBotService {
                     • **Yo'nalish:** %s
                     • **Sertifikat:** %s
                     • **Natija/Ball:** %s
-                    • **Holati:** Tasdiqlandi va saytga joylandi
+                    • **Tashkilot:** %s
+                    • **Holati:** Tasdiqlandi va saytga joylandi ✅%s
                     """,
                     session.student.getFullName(),
                     session.schoolClass.getCode(),
                     session.schoolClass.getLegacyCode(),
                     cert.getCategory(),
                     cert.getTitle(),
-                    cert.getScore()
+                    cert.getScore(),
+                    cert.getIssuer(),
+                    dupNote
                 );
-                sendMd(chatId, success, getMainMenuKeyboard());
+                InlineKeyboardMarkup afterKb = new InlineKeyboardMarkup(new InlineKeyboardButton[]{
+                        new InlineKeyboardButton("❌ Xatolik ketdi").callbackData("cancel_last_cert"),
+                        new InlineKeyboardButton("➕ Yana sertifikat qo'shish").callbackData("wiz_restart")
+                });
+                sendMd(chatId, success, afterKb);
             }
         }
     }
@@ -2116,42 +2508,87 @@ public class TelegramBotService {
         }
     }
 
-    private void sendClassSelectMenu(long chatId) {
-        List<SchoolClass> list = classService.getAllClasses();
-        StringBuilder sb = new StringBuilder("📊 **Sergeli TIM — Sinflar tahliliy ko'rsatkichlari:**\n\n");
-        for (SchoolClass sc : list) {
-            sb.append("🏫 **").append(sc.getCode()).append("** (").append(sc.getLegacyCode()).append(")\n")
-              .append("   👥 O'quvchilar: **").append(sc.getStudentCount()).append(" nafar**")
-              .append(sc.getStreamType() != null && !sc.getStreamType().isBlank() ? " | Yo'nalish: **" + sc.getStreamType() + "**" : "")
-              .append("\n\n");
+    private void sendSmartStats(long chatId, String sender) {
+        SchoolClass bound = getBoundClassForUser(chatId, sender);
+        if (bound != null) {
+            sendClassStudentsDetails(chatId, bound);
+        } else {
+            sendClassSelectMenu(chatId, sender);
         }
-        sb.append("💡 *Ixtiyoriy sinf o'quvchilari ro'yxatini ko'rish uchun sinf kodini yozib yuboring (masalan: `9-B` yoki `10-A`).*");
-        sendMd(chatId, sb.toString(), getMainMenuKeyboard());
+    }
+
+    private void sendClassSelectMenu(long chatId, String sender) {
+        SchoolClass bound = getBoundClassForUser(chatId, sender);
+        InlineKeyboardMarkup kb = buildClassInlineKeyboard("view_cls_", bound, null);
+        sendMd(chatId, "📊 **Sinflar tahliliy statistikasi**\n\n👇 Qaysi sinf o'quvchilari va sertifikatlarini ko'rmoqchisiz? Pastdan bosing (yoki sinf kodini yozing, masalan `9-B`):", kb);
     }
 
     private void sendClassStudentsDetails(long chatId, SchoolClass sc) {
         List<Student> students = studentService.getStudentsByClassId(sc.getId());
+        int totalCerts = students.stream().mapToInt(Student::getCertCount).sum();
         StringBuilder sb = new StringBuilder();
         sb.append("🏫 **Sinf:** ").append(sc.getCode()).append(" (").append(sc.getLegacyCode()).append(")\n");
-        sb.append("👥 **Jami o'quvchilar:** ").append(students.size()).append(" nafar\n\n");
+        sb.append("👥 **O'quvchilar:** ").append(students.size()).append(" nafar  |  📜 **Sertifikatlar:** ").append(totalCerts).append(" ta\n\n");
 
         if (students.isEmpty()) {
             sb.append("Ushbu sinfda hozircha o'quvchilar mavjud emas.\n");
         } else {
-            sb.append("📋 **O'quvchilar va sertifikatlar ro'yxati:**\n");
+            sb.append("📋 **O'quvchilar va natijalar:**\n");
             int idx = 1;
             for (Student s : students) {
                 sb.append(idx++).append(". **").append(s.getFullName()).append("** — ");
                 if (s.getCertCount() > 0) {
-                    sb.append("🏅 ").append(s.getCertCount()).append(" ta sertifikat");
+                    sb.append("🏅 ").append(s.getCertCount()).append(" ta");
                 } else {
-                    sb.append("sertifikatsiz");
+                    sb.append("0 ta");
                 }
-                sb.append(" (Ball: ").append(String.format("%.1f", s.getAvgFinal())).append(")\n");
+                if (s.getAvgFinal() > 0) {
+                    sb.append(" | Ball: ").append(String.format("%.1f", s.getAvgFinal()));
+                }
+                sb.append("\n");
             }
         }
-        sb.append("\n💡 *Ushbu sinf o'quvchisiga sertifikat kiritish uchun:*\n`").append(sc.getLegacyCode()).append(" [Ism] [Sertifikat] [Ball]`");
-        sendMd(chatId, sb.toString(), getMainMenuKeyboard());
+        InlineKeyboardMarkup kb = new InlineKeyboardMarkup(
+                new InlineKeyboardButton[]{
+                        new InlineKeyboardButton("📜 Sinf sertifikatlari (" + totalCerts + ")").callbackData("view_cls_certs_" + sc.getCode()),
+                        new InlineKeyboardButton("🏫 Boshqa sinf").callbackData("pick_stats_class")
+                },
+                new InlineKeyboardButton[]{
+                        new InlineKeyboardButton("⚙️ Sinfimni o'zgartirish").callbackData("open_my_class")
+                }
+        );
+        sendMd(chatId, sb.toString(), kb);
+    }
+
+    private void sendClassCertificatesList(long chatId, SchoolClass sc) {
+        List<Certificate> certs = certificateService.getCertificatesByClass(sc.getCode());
+        StringBuilder sb = new StringBuilder();
+        sb.append("📜 **").append(sc.getCode()).append(" (").append(sc.getLegacyCode()).append(") — Sertifikatlar ro'yxati (").append(certs.size()).append(" ta):**\n\n");
+        if (certs.isEmpty()) {
+            sb.append("Hozircha bu sinfda sertifikatlar kiritilmagan.");
+        } else {
+            int limit = Math.min(certs.size(), 40);
+            for (int i = 0; i < limit; i++) {
+                Certificate c = certs.get(i);
+                sb.append(i + 1).append(". **").append(c.getStudentName()).append("** — ")
+                  .append(c.getTitle());
+                if (c.getScore() != null && !c.getScore().isBlank() && !"-".equals(c.getScore())) {
+                    sb.append(" [").append(c.getScore()).append("]");
+                }
+                if (c.getIssueDate() != null && !c.getIssueDate().isBlank()) {
+                    sb.append(" _(").append(c.getIssueDate()).append(")_");
+                }
+                sb.append("\n");
+            }
+            if (certs.size() > limit) {
+                sb.append("\n_...va yana ").append(certs.size() - limit).append(" ta sertifikat portalda mavjud._");
+            }
+        }
+        InlineKeyboardMarkup kb = new InlineKeyboardMarkup(new InlineKeyboardButton[]{
+                new InlineKeyboardButton("👥 O'quvchilar ro'yxati").callbackData("view_cls_" + sc.getCode()),
+                new InlineKeyboardButton("🏫 Boshqa sinf").callbackData("pick_stats_class")
+        });
+        sendMd(chatId, sb.toString(), kb);
     }
 
     private void sendTopStudents(long chatId) {
