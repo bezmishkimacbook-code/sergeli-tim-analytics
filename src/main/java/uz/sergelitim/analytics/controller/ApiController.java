@@ -175,10 +175,69 @@ public class ApiController {
         List<SchoolClass> allClasses = classService.getAllClasses();
         SchoolClass defaultClass = defaultClassId != null ? classService.getClassById(defaultClassId) : null;
 
-        String[] rawLines = linesText.split("\r?\n");
         List<Certificate> saved = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
         Map<Long, List<Student>> studentsByClass = new HashMap<>();
+
+        // Support pasted key-value template blocks ("Sinf: ... O'quvchi: ... Sertifikat: ... Ball: ...")
+        String normLower = linesText.toLowerCase(Locale.ROOT)
+                .replace('‘', '\'').replace('’', '\'').replace('ʻ', '\'').replace('ʼ', '\'');
+        if (normLower.matches("(?s).*(^|\n)\\s*(sinf|class|o'quvchi|oquvchi|student|sertifikat)\\s*:.*")) {
+            List<Map<String, String>> blocks = TelegramBotService.parseKeyValueBlocks(linesText);
+            SchoolClass lastClass = defaultClass;
+            for (int bIdx = 0; bIdx < blocks.size(); bIdx++) {
+                Map<String, String> blk = blocks.get(bIdx);
+                String bClass = blk.get("sinf");
+                String bStudent = blk.get("student");
+                String bCert = blk.get("cert");
+                String bScore = blk.get("score");
+                String bIssuer = blk.get("issuer");
+
+                SchoolClass rowClass = (bClass != null && !bClass.isBlank())
+                        ? uz.sergelitim.analytics.util.FuzzyMatcher.matchClass(bClass, allClasses) : lastClass;
+                if (rowClass != null) lastClass = rowClass;
+                if (rowClass == null) { skipped.add((bIdx + 1) + "-blok — sinf tanlanmagan"); continue; }
+                if (bStudent == null || !TelegramBotService.isValidStudentName(bStudent)) { skipped.add((bIdx + 1) + "-blok — o'quvchi F.I.SH. noto'g'ri"); continue; }
+                if (bCert == null || bCert.isBlank()) { skipped.add((bIdx + 1) + "-blok — sertifikat nomi yo'q"); continue; }
+
+                List<Student> clsStudents = studentsByClass.computeIfAbsent(
+                        rowClass.getId(), cid -> new ArrayList<>(studentService.getStudentsByClassId(cid)));
+                Student student = uz.sergelitim.analytics.util.FuzzyMatcher.matchStudent(bStudent, clsStudents);
+                if (student == null) {
+                    Student ns = new Student();
+                    ns.setClassId(rowClass.getId());
+                    ns.setFullName(uz.sergelitim.analytics.util.FuzzyMatcher.toUzbekLatinIfCyrillic(bStudent));
+                    ns.setGender("ERKAK");
+                    student = studentService.saveStudent(ns);
+                    if (student != null) clsStudents.add(student);
+                }
+                String cat = uz.sergelitim.analytics.util.FuzzyMatcher.matchCategory(bCert);
+                String sc = (bScore != null && !bScore.isBlank()) ? bScore : TelegramBotService.extractScore(bCert);
+                String iss = (bIssuer != null && !bIssuer.isBlank()) ? bIssuer : TelegramBotService.inferIssuer(cat, bCert);
+                String fUrl = saved.size() < fileUrls.size() ? fileUrls.get(saved.size()) : (!fileUrls.isEmpty() ? fileUrls.get(0) : "");
+
+                Certificate c = new Certificate();
+                c.setStudentId(student.getId());
+                c.setCategory(cat);
+                c.setTitle(bCert);
+                c.setScore(sc);
+                c.setIssuer(iss);
+                c.setIssueDate(java.time.LocalDate.now().toString());
+                c.setFileUrl(fUrl);
+                c.setVerified(true);
+                c.setSubmittedBy("Admin (Ommaviy)");
+                certificateService.saveCertificate(c);
+                saved.add(c);
+            }
+            return ResponseEntity.ok(Map.of(
+                    "success", !saved.isEmpty(),
+                    "addedCount", saved.size(),
+                    "skippedCount", skipped.size(),
+                    "skipped", skipped
+            ));
+        }
+
+        String[] rawLines = linesText.split("\r?\n");
 
         for (String raw : rawLines) {
             String trimmed = raw.trim();

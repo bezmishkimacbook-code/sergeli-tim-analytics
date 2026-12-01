@@ -1394,6 +1394,52 @@ public class TelegramBotService {
         handleFastCertSubmission(chatId, text, fileUrls, sender);
     }
 
+    /**
+     * Parses one or multiple key-value template blocks ("Sinf: ...", "O'quvchi: ...", "Sertifikat: ...", "Ball: ...").
+     * Splits into separate blocks on blank lines OR when a repeated primary key (sinf/student/cert) appears.
+     */
+    public static List<Map<String, String>> parseKeyValueBlocks(String text) {
+        List<Map<String, String>> blocks = new ArrayList<>();
+        if (text == null || text.isBlank()) return blocks;
+
+        Map<String, String> current = new LinkedHashMap<>();
+        String[] rawLines = text.split("\r?\n");
+        for (String raw : rawLines) {
+            String line = raw.trim();
+            if (line.isBlank()) {
+                if (!current.isEmpty()) {
+                    blocks.add(current);
+                    current = new LinkedHashMap<>();
+                }
+                continue;
+            }
+            if (line.matches("(?i)^/certs?(@[a-zA-Z0-9_]+)?$")) continue;
+            int colonIdx = line.indexOf(':');
+            if (colonIdx > 0) {
+                String rawKey = line.substring(0, colonIdx).trim().toLowerCase(Locale.ROOT)
+                        .replace('‘', '\'').replace('’', '\'').replace('ʻ', '\'').replace('ʼ', '\'');
+                String val = line.substring(colonIdx + 1).trim();
+                String normKey = switch (rawKey) {
+                    case "sinf", "class" -> "sinf";
+                    case "o'quvchi", "oquvchi", "student", "ism", "f.i.sh", "f.i.sh.", "fish" -> "student";
+                    case "sertifikat", "nomi", "cert" -> "cert";
+                    case "ball", "natija", "score" -> "score";
+                    case "tashkilot", "kimdan", "issuer" -> "issuer";
+                    default -> rawKey;
+                };
+                if (current.containsKey(normKey) && ("sinf".equals(normKey) || "student".equals(normKey) || "cert".equals(normKey))) {
+                    blocks.add(current);
+                    current = new LinkedHashMap<>();
+                }
+                current.put(normKey, val);
+            }
+        }
+        if (!current.isEmpty()) {
+            blocks.add(current);
+        }
+        return blocks;
+    }
+
     private boolean handleFastCertSubmission(long chatId, String text, List<String> fileUrls, String sender) {
         if (fileUrls.isEmpty()) {
             sendMd(chatId, """
@@ -1430,34 +1476,126 @@ public class TelegramBotService {
             }
         }
 
-        // 2. Standard template key-value format ("Sinf: 9-B", "O'quvchi: ...", "Sertifikat: ...")
-        boolean hasKeyValue = trimmed.toLowerCase(Locale.ROOT).matches("(?s).*(^|\n)\\s*(sinf|class|o'quvchi|oquvchi|student|sertifikat)\\s*:.*");
+        // 2. Standard template key-value format ("Sinf: 9-B", "O'quvchi: ...", "Sertifikat: ...") — supports 1 OR MULTIPLE blocks!
+        String normLower = trimmed.toLowerCase(Locale.ROOT)
+                .replace('‘', '\'').replace('’', '\'').replace('ʻ', '\'').replace('ʼ', '\'');
+        boolean hasKeyValue = normLower.matches("(?s).*(^|\n)\\s*(sinf|class|o'quvchi|oquvchi|student|sertifikat)\\s*:.*");
 
         // 3. Multi-line batch (multiple students OR single student with multiple certificates)
         if (!hasKeyValue) {
             return handleBatchCertSubmission(chatId, nonEmptyLines.toArray(new String[0]), fileUrls, sender);
         }
 
-        // 4. Key-value template format ("Sinf: 9-B", "O'quvchi: ...", etc.)
-        Map<String, String> map = new HashMap<>();
+        // 4. Multi-block Key-Value template format (e.g. 2+ copied "Sinf/O'quvchi/Sertifikat/Ball" blocks in one message!)
+        List<Map<String, String>> kvBlocks = parseKeyValueBlocks(trimmed);
+        if (kvBlocks.size() > 1) {
+            List<SchoolClass> classes = classService.getAllClasses();
+            SchoolClass lastClass = boundClass;
+            Map<Long, List<Student>> studentsCache = new HashMap<>();
+            List<Long> savedIds = new ArrayList<>();
+            List<String> skipped = new ArrayList<>();
+            int added = 0;
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("✅ **Ommaviy sertifikatlar muvaffaqiyatli saqlandi!**\n\n");
+
+            for (int bIdx = 0; bIdx < kvBlocks.size(); bIdx++) {
+                Map<String, String> blk = kvBlocks.get(bIdx);
+                String bClass = blk.get("sinf");
+                String bStudent = blk.get("student");
+                String bCert = blk.get("cert");
+                String bScore = blk.get("score");
+                String bIssuer = blk.get("issuer");
+
+                SchoolClass matchedClass = (bClass != null && !bClass.isBlank())
+                        ? FuzzyMatcher.matchClass(bClass, classes)
+                        : lastClass;
+                if (matchedClass != null) lastClass = matchedClass;
+
+                if (matchedClass == null) {
+                    skipped.add((bIdx + 1) + "-blok: sinf aniqlanmadi");
+                    continue;
+                }
+                if (bStudent == null || !isValidStudentName(bStudent)) {
+                    skipped.add((bIdx + 1) + "-blok (" + (bStudent != null ? bStudent : "bo'sh") + "): o'quvchi F.I.SH. noto'g'ri");
+                    continue;
+                }
+                if (bCert == null || bCert.isBlank()) {
+                    skipped.add((bIdx + 1) + "-blok (" + bStudent + "): sertifikat nomi ko'rsatilmagan");
+                    continue;
+                }
+
+                List<Student> clsStudents = studentsCache.computeIfAbsent(
+                        matchedClass.getId(), cid -> new ArrayList<>(studentService.getStudentsByClassId(cid)));
+                Student matchedStudent = FuzzyMatcher.matchStudent(bStudent, clsStudents);
+                if (matchedStudent == null) {
+                    Student ns = new Student();
+                    ns.setClassId(matchedClass.getId());
+                    ns.setFullName(FuzzyMatcher.toUzbekLatinIfCyrillic(bStudent));
+                    ns.setGender("ERKAK");
+                    matchedStudent = studentService.saveStudent(ns);
+                    if (matchedStudent != null) clsStudents.add(matchedStudent);
+                }
+
+                String cat = FuzzyMatcher.matchCategory(bCert);
+                String sc = (bScore != null && !bScore.isBlank()) ? bScore : extractScore(bCert);
+                String iss = (bIssuer != null && !bIssuer.isBlank()) ? bIssuer : inferIssuer(cat, bCert);
+                String fUrl = added < fileUrls.size() ? fileUrls.get(added) : fileUrls.get(0);
+
+                Certificate c = new Certificate();
+                c.setStudentId(matchedStudent.getId());
+                c.setCategory(cat);
+                c.setTitle(bCert);
+                c.setScore(sc);
+                c.setIssuer(iss);
+                c.setIssueDate(java.time.LocalDate.now().toString());
+                c.setFileUrl(fUrl != null ? fUrl : "");
+                c.setVerified(true);
+                c.setSubmittedBy(sender);
+                certificateService.saveCertificate(c);
+                if (c.getId() != null) savedIds.add(c.getId());
+
+                added++;
+                sb.append(added).append(". **").append(matchedStudent.getFullName()).append("** (")
+                        .append(matchedClass.getLegacyCode()).append(") — ")
+                        .append(bCert);
+                if (!"-".equals(sc)) sb.append(" [").append(sc).append("]");
+                sb.append("\n");
+            }
+
+            if (added == 0) {
+                sendMd(chatId, "⚠️ Hech qanday sertifikat saqlanmadi:\n• " + String.join("\n• ", skipped));
+                return false;
+            }
+            if (!savedIds.isEmpty()) lastCertsPerUser.put(chatId, savedIds);
+
+            sb.append("\n• **Jami saqlandi:** ").append(added).append(" ta sertifikat (").append(fileUrls.size()).append(" ta rasm) ✅");
+            if (!skipped.isEmpty()) {
+                sb.append("\n\n⚠️ **Saqlanmagan bloklar (").append(skipped.size()).append(" ta):**\n• ")
+                        .append(String.join("\n• ", skipped));
+            }
+            InlineKeyboardMarkup cancelMarkup = new InlineKeyboardMarkup(
+                new InlineKeyboardButton("❌ Xatolik ketdi (Oxirgi " + added + " tasini bekor qilish)").callbackData("cancel_last_cert")
+            );
+            sendMd(chatId, sb.toString(), cancelMarkup);
+            return true;
+        }
+
+        // 5. Single Key-value template block ("Sinf: 9-B", "O'quvchi: ...", etc.)
+        Map<String, String> map = kvBlocks.isEmpty() ? new HashMap<>() : kvBlocks.get(0);
         List<String> extraCerts = new ArrayList<>();
 
         for (String line : nonEmptyLines) {
-            int colonIdx = line.indexOf(':');
-            if (colonIdx > 0) {
-                String key = line.substring(0, colonIdx).trim().toLowerCase(Locale.ROOT);
-                String val = line.substring(colonIdx + 1).trim();
-                map.put(key, val);
-            } else if (line.matches("^[0-9]+[.)\\-]\\s+.*") || line.startsWith("-")) {
+            if (!line.contains(":") && (line.matches("^[0-9]+[.)\\-]\\s+.*") || line.startsWith("-"))) {
                 extraCerts.add(line.replaceFirst("^[0-9]+[.)\\-]\\s*", "").replaceFirst("^-\\s*", ""));
             }
         }
 
-        String rawClass = map.getOrDefault("sinf", map.get("class"));
-        String rawStudent = map.getOrDefault("o'quvchi", map.getOrDefault("oquvchi", map.get("student")));
-        String rawCert = map.getOrDefault("sertifikat", map.getOrDefault("nomi", map.get("cert")));
-        String rawScore = map.getOrDefault("ball", map.getOrDefault("natija", map.get("score")));
-        String rawIssuer = map.getOrDefault("tashkilot", map.getOrDefault("kimdan", null));
+        String rawClass = map.get("sinf");
+        String rawStudent = map.get("student");
+        String rawCert = map.get("cert");
+        String rawScore = map.get("score");
+        String rawIssuer = map.get("issuer");
 
         if ((rawClass == null && boundClass == null) || rawStudent == null || (rawCert == null && extraCerts.isEmpty())) {
             sendMd(chatId, """
