@@ -62,6 +62,24 @@ public class ApiController {
         this.telegramBotService = telegramBotService;
     }
 
+    // ================= HEALTH =================
+    public record HealthStatus(String status, String version, String javaVersion, boolean virtualThreads, boolean dbOk) {}
+
+    @GetMapping("/health")
+    public HealthStatus health() {
+        boolean dbOk = false;
+        try {
+            dbOk = !classService.getAllClasses().isEmpty();
+        } catch (Exception ignored) {}
+        return new HealthStatus(
+                dbOk ? "UP" : "DEGRADED",
+                "2.0.0",
+                System.getProperty("java.version"),
+                true,
+                dbOk
+        );
+    }
+
     // ================= CLASSES =================
     @GetMapping("/classes")
     public List<SchoolClass> getClasses() {

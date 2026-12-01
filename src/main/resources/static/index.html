@@ -5,8 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sergeli TIM — Tahliliy Monitoring Tizimi</title>
   <link rel="icon" href="/logo.webp">
-  <link rel="stylesheet" href="/styles.css?v=3.4">
-  <!-- Chart.js for beautiful analytical graphs -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=4.0">
+  <!-- Chart.js for analytical visualizations -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body>
@@ -63,113 +66,186 @@
     </div>
   </div>
 
-  <!-- TOPBAR -->
-  <header class="topbar">
-    <div class="wrap topbar-in">
-      <a href="/" class="brand">
-        <img src="/logo.webp" alt="Sergeli TIM" width="30" height="30">
-        <span>Sergeli TIM</span>
-        <span class="badge">Analitika</span>
-      </a>
+  <!-- MOBILE SIDEBAR BACKDROP -->
+  <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="toggleMobileSidebar(false)"></div>
 
-      <nav class="tb-pills" id="navTabs">
-        <button class="pill-btn active" data-tab="overview">Umumiy</button>
-        <button class="pill-btn" data-tab="cabinet">Prezidentlik</button>
-        <button class="pill-btn" data-tab="catalog">Tahliliy Hisobotlar</button>
-        <button class="pill-btn" data-tab="classes">Sinflar</button>
-        <button class="pill-btn" data-tab="students">O'quvchilar</button>
-        <button class="pill-btn" data-tab="certs">Sertifikatlar <span id="navPendingCertBadge" class="pending-nav-badge" style="display:none;">0</span></button>
-        <button class="pill-btn" data-tab="bsb">Baholash</button>
-        <button class="pill-btn" data-tab="events">Tadbirlar</button>
-        <button class="pill-btn" data-tab="leaderboard">Reyting</button>
-        <button class="pill-btn" data-tab="roles">Rollar va Ruxsatlar</button>
-        <button class="pill-btn" data-tab="admin" id="tabBtnAdmin" style="display:none; color:#38bdf8; font-weight:700;">⚙️ Boshqaruv (Admin)</button>
+  <!-- APP SHELL: LEFT NAVIGATION RAIL + MAIN WORKSPACE -->
+  <div class="app-shell">
+    <aside class="app-sidebar" id="appSidebar" aria-label="Asosiy navigatsiya">
+      <div class="sidebar-head">
+        <a href="/" class="brand">
+          <img src="/logo.webp" alt="Sergeli TIM" width="34" height="34">
+          <div class="brand-text">
+            <span class="brand-name">Sergeli TIM</span>
+            <span class="brand-sub">Analitika v2.0</span>
+          </div>
+        </a>
+        <button type="button" class="btn-icon sidebar-close-btn" onclick="toggleMobileSidebar(false)" aria-label="Yopish">✕</button>
+      </div>
+
+      <nav class="sidebar-nav tb-pills" id="navTabs">
+        <div class="nav-group-label">Monitoring</div>
+        <button class="pill-btn nav-item active" data-tab="overview">
+          <span class="nav-ico">◈</span><span>Umumiy</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="leaderboard">
+          <span class="nav-ico">★</span><span>Reyting</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="catalog">
+          <span class="nav-ico">▤</span><span>Tahliliy Hisobotlar</span>
+        </button>
+
+        <div class="nav-group-label">Maktab bazasi</div>
+        <button class="pill-btn nav-item" data-tab="classes">
+          <span class="nav-ico">⊞</span><span>Sinflar</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="students">
+          <span class="nav-ico">◎</span><span>O'quvchilar</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="certs">
+          <span class="nav-ico">✦</span><span>Sertifikatlar</span>
+          <span id="navPendingCertBadge" class="pending-nav-badge" style="display:none;">0</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="bsb">
+          <span class="nav-ico">◫</span><span>Baholash</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="events">
+          <span class="nav-ico">⚑</span><span>Tadbirlar</span>
+        </button>
+
+        <div class="nav-group-label">Boshqaruv</div>
+        <button class="pill-btn nav-item" data-tab="cabinet">
+          <span class="nav-ico">❖</span><span>Prezidentlik</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="roles">
+          <span class="nav-ico">⛨</span><span>Rollar va Ruxsatlar</span>
+        </button>
+        <button class="pill-btn nav-item" data-tab="admin" id="tabBtnAdmin" style="display:none;">
+          <span class="nav-ico">⚙</span><span>Boshqaruv (Admin)</span>
+        </button>
       </nav>
 
-      <div class="topbar-actions">
-        <button class="btn small" onclick="openGlobalSearch()" title="Tezkor qidiruv (Ctrl+K / ⌘K)" style="padding:6px 11px;">
-          🔍 <span class="kbd-hint">⌘K</span>
-        </button>
-        <button class="btn-icon" id="btnRefreshAll" onclick="refreshPortalData()" title="Ma'lumotlarni yangilash" aria-label="Yangilash">
-          🔄
-        </button>
-        <div class="role-selector-pill" id="roleSelectorPill" title="Amaldagi foydalanuvchi roli (Simulyatsiya)">
-          <span class="role-dot"></span>
-          <select id="roleSwitchSelect" class="role-switch-select" onchange="onRoleSwitchChange(this.value)">
-            <option value="1">Bosh analitik</option>
-          </select>
+      <div class="sidebar-foot">
+        <div class="sidebar-status">
+          <span class="status-pulse"></span>
+          <span>Tizim faol · Java 21</span>
         </div>
-        <button class="btn primary small" id="btnOpenReportModal">
-          Hisobot yuklab olish
-        </button>
-        <button class="btn small" onclick="logoutAdmin()" title="Tizimdan xavfsiz chiqish" style="background:rgba(239,68,68,0.15); border:1px solid rgba(239,68,68,0.3); color:#ef4444; font-weight:600; padding:6px 12px; border-radius:8px; cursor:pointer;">
-          Chiqish 🔒
-        </button>
-        <button class="btn-icon" id="themeToggle" title="Mavzuni almashtirish" aria-label="Mavzu">
-          <svg id="themeIcon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-          </svg>
-        </button>
+        <a href="https://t.me/Sergeli_TIM_Analitika_bot" target="_blank" rel="noopener" class="sidebar-bot-link">
+          @Sergeli_TIM_Analitika_bot ↗
+        </a>
       </div>
-    </div>
-  </header>
+    </aside>
 
-  <!-- MAIN VIEW CONTAINER -->
-  <main class="wrap">
+    <div class="app-main">
+      <!-- COMPACT GLASS TOPBAR -->
+      <header class="topbar">
+        <div class="topbar-in">
+          <div class="topbar-left">
+            <button type="button" class="btn-icon mobile-menu-btn" onclick="toggleMobileSidebar(true)" aria-label="Menyu">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+            </button>
+            <div class="topbar-crumb">
+              <span class="crumb-title" id="activePageTitle">Umumiy monitoring</span>
+            </div>
+          </div>
+
+          <button type="button" class="topbar-search-trigger" onclick="openGlobalSearch()" title="Tezkor qidiruv (Ctrl+K / ⌘K)">
+            <span class="search-ico">🔍</span>
+            <span class="search-placeholder">O'quvchi, sinf, sertifikat yoki hisobot qidirish...</span>
+            <span class="kbd-hint">⌘K</span>
+          </button>
+
+          <div class="topbar-actions">
+            <div class="role-selector-pill" id="roleSelectorPill" title="Amaldagi foydalanuvchi roli">
+              <span class="role-dot"></span>
+              <select id="roleSwitchSelect" class="role-switch-select" onchange="onRoleSwitchChange(this.value)">
+                <option value="1">Bosh analitik</option>
+              </select>
+            </div>
+            <button class="btn primary small" id="btnOpenReportModal">
+              Hisobot
+            </button>
+            <button class="btn-icon" id="btnRefreshAll" onclick="refreshPortalData()" title="Ma'lumotlarni yangilash" aria-label="Yangilash">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            </button>
+            <button class="btn-icon" id="themeToggle" title="Mavzuni almashtirish" aria-label="Mavzu">
+              <svg id="themeIcon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+              </svg>
+            </button>
+            <button class="btn small btn-logout-pill" onclick="logoutAdmin()" title="Tizimdan xavfsiz chiqish">
+              Chiqish
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- MAIN VIEW CONTAINER -->
+      <main class="wrap">
 
     <!-- 1. TAB: OVERVIEW (UMUMIY) -->
     <section id="tab-overview" class="tab-pane active">
-      <div class="section-head">
-        <div>
-          <h1>Maktab tahliliy monitoringi</h1>
-          <p>Sergeli tuman ixtisoslashtirilgan maktabining joriy ko'rsatkichlari va tahlili</p>
+      <div class="hero-banner">
+        <div class="hero-banner-copy">
+          <h1>Sergeli TIM tahliliy markazi</h1>
+          <p>O'quvchilar yutuqlari, CHSB baholari, Zakovat ligalari va tadbirlarni yagona tizimda kuzating.</p>
         </div>
-        <div>
+        <div class="hero-banner-actions">
           <button class="btn primary" onclick="openReportModal('school', '')">Maktab hisoboti</button>
+          <button class="btn" onclick="openCertModal()">+ Sertifikat</button>
         </div>
+      </div>
+
+      <!-- LIVE PENDING MODERATION ALERT (SHOWN ONLY WHEN PENDING > 0) -->
+      <div id="overviewPendingBanner" class="pending-alert-banner" style="display:none;">
+        <div class="pending-alert-copy">
+          <span class="pending-alert-dot"></span>
+          <span><b id="overviewPendingText">0 ta sertifikat</b> tekshiruv kutmoqda — QR-kod va rasmlarni solishtiring.</span>
+        </div>
+        <button type="button" class="btn small primary" onclick="certStatusFilter='KUTILMOQDA'; certViewMode='cards'; switchTab('certs'); renderCertsTable();">Tekshirishga o'tish</button>
       </div>
 
       <!-- QUICK ACTIONS BAR -->
       <div class="quick-actions-bar">
-        <button class="qa-btn" onclick="openCertModal()">📜 + Sertifikat qo'shish</button>
-        <button class="qa-btn" onclick="openBulkCertModal()">👥 Ommaviy sertifikat</button>
-        <button class="qa-btn" onclick="openBulkStudentModal()">🎓 Ommaviy o'quvchi</button>
-        <button class="qa-btn" onclick="openBulkBsbModal()">📊 Sinf bo'yicha baholash</button>
-        <button class="qa-btn" onclick="openEventModalForEdit(null)">🏆 + Yangi tadbir</button>
-        <button class="qa-btn" onclick="openGlobalSearch()">🔍 Tezkor qidiruv <span class="kbd-hint">⌘K</span></button>
+        <button class="qa-btn" onclick="openCertModal()">+ Sertifikat qo'shish</button>
+        <button class="qa-btn" onclick="openBulkCertModal()">Ommaviy sertifikat</button>
+        <button class="qa-btn" onclick="openBulkStudentModal()">Ommaviy o'quvchi</button>
+        <button class="qa-btn" onclick="openBulkBsbModal()">Sinf bo'yicha baholash</button>
+        <button class="qa-btn" onclick="openEventModalForEdit(null)">+ Yangi tadbir</button>
+        <button class="qa-btn" onclick="switchTab('catalog')">Hisobotlar markazi</button>
       </div>
 
-      <!-- KPI GRID -->
+      <!-- KPI GRID (ANTIGRAVITY SPATIAL CARDS) -->
       <div class="kpi-grid">
-        <div class="kpi-card clickable" onclick="switchTab('students')" title="O'quvchilar bazasiga o'tish">
+        <div class="kpi-card spatial-card clickable" onclick="switchTab('students')" title="O'quvchilar bazasiga o'tish">
           <span class="kpi-label">Jami o'quvchilar</span>
-          <span class="kpi-value" id="kpiTotalStudents">0</span>
-          <span class="kpi-sub">5 - 11 sinflar kesimida →</span>
+          <span class="kpi-value mono-num" id="kpiTotalStudents">0</span>
+          <span class="kpi-sub">5–11 sinflar kesimida</span>
         </div>
-        <div class="kpi-card clickable" onclick="switchTab('classes')" title="Sinflar ro'yxatiga o'tish">
+        <div class="kpi-card spatial-card clickable" onclick="switchTab('classes')" title="Sinflar ro'yxatiga o'tish">
           <span class="kpi-label">Sinflar soni</span>
-          <span class="kpi-value" id="kpiTotalClasses">24</span>
-          <span class="kpi-sub">Aniq va Tabiiy fanlar oqimlari →</span>
+          <span class="kpi-value mono-num" id="kpiTotalClasses">24</span>
+          <span class="kpi-sub">Aniq va Tabiiy fanlar oqimlari</span>
         </div>
-        <div class="kpi-card clickable" onclick="switchTab('certs')" title="Sertifikatlar reyestri va tekshiruviga o'tish">
+        <div class="kpi-card spatial-card clickable" onclick="switchTab('certs')" title="Sertifikatlar reyestri va tekshiruviga o'tish">
           <span class="kpi-label">Tasdiqlangan sertifikatlar</span>
-          <span class="kpi-value" id="kpiTotalCerts" style="color:var(--accent);">0</span>
-          <span class="kpi-sub" id="kpiCertsSub">IELTS, SAT, CEFR, IT, Olimpiadalar →</span>
+          <span class="kpi-value mono-num" id="kpiTotalCerts" style="color:var(--accent);">0</span>
+          <span class="kpi-sub" id="kpiCertsSub">IELTS, SAT, CEFR, IT, Olimpiadalar</span>
         </div>
-        <div class="kpi-card clickable" onclick="switchTab('bsb')" title="Baholash bo'limiga o'tish">
-          <span class="kpi-label">O'rtacha CHSB ko'rsatkichi</span>
-          <span class="kpi-value" id="kpiAvgChsb" style="color:var(--accent);">0.0</span>
-          <span class="kpi-sub">Choraklik summativ baholash (maks 40) →</span>
+        <div class="kpi-card spatial-card clickable" onclick="switchTab('bsb')" title="Baholash bo'limiga o'tish">
+          <span class="kpi-label">O'rtacha CHSB</span>
+          <span class="kpi-value mono-num" id="kpiAvgChsb" style="color:var(--accent);">0.0</span>
+          <span class="kpi-sub">Choraklik summativ (maks 40)</span>
         </div>
-        <div class="kpi-card clickable" onclick="switchTab('bsb')" title="Baholash bo'limiga o'tish">
+        <div class="kpi-card spatial-card clickable" onclick="switchTab('bsb')" title="Baholash bo'limiga o'tish">
           <span class="kpi-label">O'rtacha yakuniy baho</span>
-          <span class="kpi-value" id="kpiAvgFinal" style="color:var(--green);">0.0</span>
-          <span class="kpi-sub">Choraklik yakuniy ball (maks 100) →</span>
+          <span class="kpi-value mono-num" id="kpiAvgFinal" style="color:var(--green);">0.0</span>
+          <span class="kpi-sub">Choraklik yakuniy (maks 100)</span>
         </div>
-        <div class="kpi-card clickable" onclick="switchTab('events')" title="Tadbirlar bo'limiga o'tish">
-          <span class="kpi-label">O'tkazilgan tadbirlar</span>
-          <span class="kpi-value" id="kpiTotalEvents">0</span>
-          <span class="kpi-sub">Zakovat, sport, debat, hakatonlar →</span>
+        <div class="kpi-card spatial-card clickable" onclick="switchTab('events')" title="Tadbirlar bo'limiga o'tish">
+          <span class="kpi-label">Tadbirlar va turnirlar</span>
+          <span class="kpi-value mono-num" id="kpiTotalEvents">0</span>
+          <span class="kpi-sub">Zakovat, sport, debat, hakatonlar</span>
         </div>
       </div>
 
@@ -1814,13 +1890,15 @@
   <div class="toast" id="toastMessage"></div>
 
   <!-- FOOTER -->
-  <footer>
-    <div class="wrap">
-      <p>© 2026 <b>Sergeli tuman ixtisoslashtirilgan maktabi</b> • IT Club analitika loyihasi</p>
-      <p style="margin-top:4px;">Telegram bot: <a href="https://t.me/Sergeli_TIM_Analitika_bot" target="_blank">@Sergeli_TIM_Analitika_bot</a> • Veb-portal: <a href="https://sergelitim.uz" target="_blank">sergelitim.uz</a></p>
-    </div>
-  </footer>
+      <footer>
+        <div class="wrap">
+          <p>© 2026 <b>Sergeli tuman ixtisoslashtirilgan maktabi</b> • Tahliliy Monitoring Portali v2.0</p>
+          <p style="margin-top:4px;">Telegram bot: <a href="https://t.me/Sergeli_TIM_Analitika_bot" target="_blank">@Sergeli_TIM_Analitika_bot</a> • Veb-portal: <a href="https://sergelitim.uz" target="_blank">sergelitim.uz</a></p>
+        </div>
+      </footer>
+    </div><!-- /.app-main -->
+  </div><!-- /.app-shell -->
 
-  <script src="/app.js?v=3.4"></script>
+  <script src="/app.js?v=4.0"></script>
 </body>
 </html>

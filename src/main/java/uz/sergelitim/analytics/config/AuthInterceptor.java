@@ -20,8 +20,8 @@ public class AuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         String uri = request.getRequestURI();
 
-        // Allow authentication endpoints, error, and logo
-        if (uri.startsWith("/api/auth/") || uri.equals("/error") || uri.startsWith("/logo.webp")) {
+        // Allow authentication, health check, error, and logo
+        if (uri.startsWith("/api/auth/") || uri.equals("/api/health") || uri.equals("/error") || uri.startsWith("/logo.webp")) {
             return true;
         }
 

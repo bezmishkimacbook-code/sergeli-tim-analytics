@@ -159,7 +159,7 @@ function updateThemeIcon(isDark) {
 }
 
 function initTheme() {
-  const saved = localStorage.getItem('theme') || localStorage.getItem('sergeli_theme') || 'light';
+  const saved = localStorage.getItem('theme') || localStorage.getItem('sergeli_theme') || 'dark';
   const isDark = saved === 'dark';
   if (isDark) {
     document.documentElement.setAttribute('data-theme', 'dark');
@@ -234,6 +234,33 @@ function initTabs() {
   if (bsbQuarter) bsbQuarter.addEventListener('change', renderBsbTable);
 
   initBulkCertDropzone();
+  initSpatialCards();
+}
+
+function toggleMobileSidebar(forceOpen) {
+  const sb = document.getElementById('appSidebar');
+  const bd = document.getElementById('sidebarBackdrop');
+  if (!sb || !bd) return;
+  const open = typeof forceOpen === 'boolean' ? forceOpen : !sb.classList.contains('open');
+  sb.classList.toggle('open', open);
+  bd.classList.toggle('open', open);
+}
+
+function initSpatialCards() {
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.spatial-card').forEach(card => {
+    if (card.dataset.spatialBound) return;
+    card.dataset.spatialBound = '1';
+    card.addEventListener('mousemove', (e) => {
+      const rect = card.getBoundingClientRect();
+      const x = (e.clientX - rect.left) / rect.width - 0.5;
+      const y = (e.clientY - rect.top) / rect.height - 0.5;
+      card.style.transform = `perspective(900px) translateY(-4px) rotateX(${(-y * 5).toFixed(2)}deg) rotateY(${(x * 5).toFixed(2)}deg)`;
+    });
+    card.addEventListener('mouseleave', () => {
+      card.style.transform = '';
+    });
+  });
 }
 
 function togglePwdVisibility(inputId, btn) {
@@ -252,8 +279,27 @@ async function refreshPortalData() {
   showToast('🔄 Ma\'lumotlar yangilandi!');
 }
 
+const TAB_PAGE_TITLES = {
+  overview: 'Umumiy monitoring',
+  leaderboard: 'Maktab reytingi',
+  catalog: 'Tahliliy hisobotlar',
+  classes: 'Sinflar boshqaruvi',
+  students: "O'quvchilar bazasi",
+  certs: 'Yutuqlar va sertifikatlar tekshiruvi',
+  bsb: 'CHSB va yakuniy baholar',
+  events: 'Tadbirlar va Zakovat ligalari',
+  cabinet: 'Maktab Parlamenti va Kengashi',
+  roles: 'Rollar va ruxsatlar',
+  admin: 'Admin boshqaruv paneli'
+};
+
 function switchTab(tabId) {
   currentTab = tabId;
+  toggleMobileSidebar(false);
+  const titleEl = document.getElementById('activePageTitle');
+  if (titleEl && TAB_PAGE_TITLES[tabId]) {
+    titleEl.textContent = TAB_PAGE_TITLES[tabId];
+  }
   document.querySelectorAll('.tb-pills .pill-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tabId);
   });
@@ -371,11 +417,9 @@ function populateSelects() {
   // Students select for certs and BSB
   const certStSel = document.getElementById('certStudentSelect');
   const bsbStSel = document.getElementById('bsbStudentSelect');
-  const evPartSel = document.getElementById('addParticipantStudentSelect');
   const studentOptsHtml = state.students.map(s => `<option value="${s.id}">${escapeHtml(s.fullName)} (${escapeHtml(s.classCode || '')})</option>`).join('');
   if (certStSel) certStSel.innerHTML = studentOptsHtml;
   if (bsbStSel) bsbStSel.innerHTML = studentOptsHtml;
-  if (evPartSel) evPartSel.innerHTML = studentOptsHtml;
 }
 
 function filterStudentDropdown(selectId, classFilterId, searchInputId, selectedStudentId = null) {
@@ -425,6 +469,16 @@ function updateKpis() {
       navBadge.style.display = 'inline-flex';
     } else {
       navBadge.style.display = 'none';
+    }
+  }
+  const ovBanner = document.getElementById('overviewPendingBanner');
+  const ovText = document.getElementById('overviewPendingText');
+  if (ovBanner && ovText) {
+    if (pendingCerts > 0) {
+      ovText.textContent = `${pendingCerts} ta sertifikat`;
+      ovBanner.style.display = 'flex';
+    } else {
+      ovBanner.style.display = 'none';
     }
   }
 
