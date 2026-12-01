@@ -506,7 +506,13 @@ public class DatabaseService {
             {"reviewed_at", "ALTER TABLE certificates ADD COLUMN reviewed_at TEXT"},
             {"submitted_chat_id", "ALTER TABLE certificates ADD COLUMN submitted_chat_id INTEGER"},
             {"qr_content", "ALTER TABLE certificates ADD COLUMN qr_content TEXT"},
-            {"qr_detected", "ALTER TABLE certificates ADD COLUMN qr_detected INTEGER DEFAULT 0"}
+            {"qr_detected", "ALTER TABLE certificates ADD COLUMN qr_detected INTEGER DEFAULT 0"},
+            {"file_sha256", "ALTER TABLE certificates ADD COLUMN file_sha256 TEXT"},
+            {"image_phash", "ALTER TABLE certificates ADD COLUMN image_phash TEXT"},
+            {"trust_score", "ALTER TABLE certificates ADD COLUMN trust_score INTEGER DEFAULT -1"},
+            {"forensic_verdict", "ALTER TABLE certificates ADD COLUMN forensic_verdict TEXT"},
+            {"forensic_summary", "ALTER TABLE certificates ADD COLUMN forensic_summary TEXT"},
+            {"forensic_details", "ALTER TABLE certificates ADD COLUMN forensic_details TEXT"}
         };
         for (String[] m : migrations) {
             if (!cols.contains(m[0])) {

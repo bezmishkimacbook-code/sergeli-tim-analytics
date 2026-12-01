@@ -58,6 +58,7 @@ public class TelegramBotService {
     private final CertificateService certificateService;
     private final DatabaseService db;
     private final QrScannerService qrScannerService;
+    private final CertificateForensicsService forensicsService;
 
     private TelegramBot bot;
 
@@ -158,12 +159,14 @@ public class TelegramBotService {
                               StudentService studentService,
                               CertificateService certificateService,
                               DatabaseService db,
-                              QrScannerService qrScannerService) {
+                              QrScannerService qrScannerService,
+                              CertificateForensicsService forensicsService) {
         this.classService = classService;
         this.studentService = studentService;
         this.certificateService = certificateService;
         this.db = db;
         this.qrScannerService = qrScannerService;
+        this.forensicsService = forensicsService;
     }
 
     private void prepareBotSubmittedCert(Certificate c, long chatId) {
@@ -171,9 +174,15 @@ public class TelegramBotService {
         c.setStatus("KUTILMOQDA");
         c.setSubmittedChatId(chatId);
         if (c.getFileUrl() != null && !c.getFileUrl().isBlank()) {
-            QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(c.getFileUrl());
-            c.setQrDetected(qr.detected());
-            c.setQrContent(qr.content());
+            try {
+                List<Certificate> existing = certificateService.getAllCertificates();
+                CertificateForensicsService.ForensicReport rep = forensicsService.analyzeCertificate(c, existing, true);
+                forensicsService.applyReportToCertificate(c, rep);
+            } catch (Exception e) {
+                QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(c.getFileUrl());
+                c.setQrDetected(qr.detected());
+                c.setQrContent(qr.content());
+            }
         } else {
             c.setQrDetected(false);
             c.setQrContent("");

@@ -33,6 +33,7 @@ public class ApiController {
     private final ReportCatalogService reportCatalogService;
     private final ZakovatService zakovatService;
     private final QrScannerService qrScannerService;
+    private final CertificateForensicsService forensicsService;
     private final TelegramBotService telegramBotService;
 
     @Value("${app.upload.dir:uploads}")
@@ -48,6 +49,7 @@ public class ApiController {
                          ReportCatalogService reportCatalogService,
                          ZakovatService zakovatService,
                          QrScannerService qrScannerService,
+                         CertificateForensicsService forensicsService,
                          TelegramBotService telegramBotService) {
         this.classService = classService;
         this.studentService = studentService;
@@ -59,6 +61,7 @@ public class ApiController {
         this.reportCatalogService = reportCatalogService;
         this.zakovatService = zakovatService;
         this.qrScannerService = qrScannerService;
+        this.forensicsService = forensicsService;
         this.telegramBotService = telegramBotService;
     }
 
@@ -251,12 +254,65 @@ public class ApiController {
         if (c.getStatus() == null || c.getStatus().isBlank()) {
             c.setStatus(c.isVerified() ? "TASDIQLANGAN" : "KUTILMOQDA");
         }
-        if (c.getFileUrl() != null && !c.getFileUrl().isBlank() && !c.isQrDetected()) {
-            QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(c.getFileUrl());
-            c.setQrDetected(qr.detected());
-            c.setQrContent(qr.content());
+        if (c.getFileUrl() != null && !c.getFileUrl().isBlank() && c.getTrustScore() < 0) {
+            try {
+                List<Certificate> existing = certificateService.getAllCertificates();
+                CertificateForensicsService.ForensicReport rep = forensicsService.analyzeCertificate(c, existing, true);
+                forensicsService.applyReportToCertificate(c, rep);
+            } catch (Exception ignored) {
+                QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(c.getFileUrl());
+                c.setQrDetected(qr.detected());
+                c.setQrContent(qr.content());
+            }
         }
         return certificateService.saveCertificate(c);
+    }
+
+    @PostMapping("/certificates/{id}/forensics")
+    public ResponseEntity<?> runCertificateForensics(@PathVariable Long id) {
+        Certificate existing = certificateService.getCertificateById(id);
+        if (existing == null) {
+            return ResponseEntity.notFound().build();
+        }
+        List<Certificate> all = certificateService.getAllCertificates();
+        CertificateForensicsService.ForensicReport rep = forensicsService.analyzeCertificate(existing, all, true);
+        forensicsService.applyReportToCertificate(existing, rep);
+        Certificate updated = certificateService.updateForensics(id, existing);
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "report", rep,
+                "certificate", updated
+        ));
+    }
+
+    @PostMapping("/certificates/forensics-all")
+    public ResponseEntity<?> runForensicsForAllCertificates() {
+        List<Certificate> all = certificateService.getAllCertificates();
+        int scanned = 0;
+        for (Certificate c : all) {
+            if (c.getFileUrl() == null || c.getFileUrl().isBlank()) continue;
+            CertificateForensicsService.ForensicReport rep = forensicsService.analyzeCertificate(c, all, true);
+            forensicsService.applyReportToCertificate(c, rep);
+            certificateService.updateForensics(c.getId(), c);
+            scanned++;
+        }
+        return ResponseEntity.ok(Map.of("success", true, "scannedCount", scanned));
+    }
+
+    @GetMapping("/certificates/{id}/ela-image")
+    public ResponseEntity<byte[]> getCertificateElaImage(@PathVariable Long id) {
+        Certificate existing = certificateService.getCertificateById(id);
+        if (existing == null || existing.getFileUrl() == null || existing.getFileUrl().isBlank()) {
+            return ResponseEntity.notFound().build();
+        }
+        byte[] png = forensicsService.generateElaHeatmapPng(existing.getFileUrl());
+        if (png == null || png.length == 0) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(png);
     }
 
     @PostMapping("/certificates/{id}/review")

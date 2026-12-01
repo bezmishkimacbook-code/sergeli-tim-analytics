@@ -20,6 +20,12 @@ public class Certificate {
     private Long submittedChatId; // Telegram chatId of sender for review notifications
     private String qrContent;     // Decoded QR code payload/URL
     private boolean qrDetected;   // true if QR code was found in certificate image
+    private String fileSha256;    // SHA-256 cryptographic hash for exact duplicate detection
+    private String imagePhash;    // 64-bit dHash hex for perceptual near-duplicate detection
+    private int trustScore = -1;  // 0-100 forensic authenticity score (-1 = unscanned)
+    private String forensicVerdict;  // ISHONCHLI, SHUBHALI, SOXTA_XAVFI
+    private String forensicSummary;  // Human-readable Uzbek forensic verdict summary
+    private String forensicDetails;  // JSON array of 7-layer forensic checks
     private String submittedBy;   // Starasta username/phone or Admin
     private String createdAt;
 
@@ -63,6 +69,18 @@ public class Certificate {
     public void setQrContent(String qrContent) { this.qrContent = qrContent; }
     public boolean isQrDetected() { return qrDetected; }
     public void setQrDetected(boolean qrDetected) { this.qrDetected = qrDetected; }
+    public String getFileSha256() { return fileSha256; }
+    public void setFileSha256(String fileSha256) { this.fileSha256 = fileSha256; }
+    public String getImagePhash() { return imagePhash; }
+    public void setImagePhash(String imagePhash) { this.imagePhash = imagePhash; }
+    public int getTrustScore() { return trustScore; }
+    public void setTrustScore(int trustScore) { this.trustScore = trustScore; }
+    public String getForensicVerdict() { return forensicVerdict; }
+    public void setForensicVerdict(String forensicVerdict) { this.forensicVerdict = forensicVerdict; }
+    public String getForensicSummary() { return forensicSummary; }
+    public void setForensicSummary(String forensicSummary) { this.forensicSummary = forensicSummary; }
+    public String getForensicDetails() { return forensicDetails; }
+    public void setForensicDetails(String forensicDetails) { this.forensicDetails = forensicDetails; }
     public String getSubmittedBy() { return submittedBy; }
     public void setSubmittedBy(String submittedBy) { this.submittedBy = submittedBy; }
     public String getCreatedAt() { return createdAt; }

@@ -1077,6 +1077,160 @@ async function approveAllPendingCerts() {
   }
 }
 
+async function runCertForensics(certId) {
+  showToast('🔬 7 bosqichli chuqur tekshiruv ishga tushdi...');
+  try {
+    const res = await fetch(`/api/certificates/${certId}/forensics`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast('⚠️ Chuqur tekshiruvda xatolik');
+      return;
+    }
+    if (data.certificate) {
+      const idx = state.certificates.findIndex(c => c.id === certId);
+      if (idx >= 0) state.certificates[idx] = data.certificate;
+    }
+    const ts = data.certificate ? data.certificate.trustScore : (data.report?.trustScore ?? -1);
+    const vd = data.certificate ? data.certificate.forensicVerdict : '';
+    showToast(`🔬 Tekshiruv yakunlandi: Ishonchlilik ${ts}% (${vd || 'OK'})`);
+    renderCertsTable();
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
+async function runForensicsAllCerts() {
+  const btn = document.getElementById('btnRunAllForensics');
+  if (btn) btn.disabled = true;
+  showToast('🔬 Barcha sertifikatlar 7 bosqichli tekshiruvdan o\'tkazilmoqda...');
+  try {
+    const res = await fetch('/api/certificates/forensics-all', { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(`✅ ${data.scannedCount || 0} ta sertifikat chuqur tekshirildi!`);
+      await fetchAllData();
+    } else {
+      showToast('⚠️ Tekshiruvda xatolik');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+let activeElaBlobUrl = null;
+async function openElaModal(certId) {
+  const c = (state.certificates || []).find(x => x.id === certId);
+  if (!c || !c.fileUrl) {
+    showToast('⚠️ Sertifikat rasmi mavjud emas');
+    return;
+  }
+  document.getElementById('elaModalTitle').textContent = `🔬 ELA Tahrirlash xaritasi — ${c.title || 'Sertifikat'} (#${c.id})`;
+  document.getElementById('elaModalSub').textContent = `${c.studentName || ''} (${c.classCode || ''}) · Asl rasm va piksel siqilish farqi xaritasi`;
+  const origImg = document.getElementById('elaOrigImg');
+  const heatImg = document.getElementById('elaHeatmapImg');
+  const loadEl = document.getElementById('elaLoadingState');
+
+  origImg.src = c.fileUrl;
+  heatImg.style.display = 'none';
+  loadEl.style.display = 'block';
+  loadEl.textContent = '🔬 ELA forensik xaritasi hisoblanmoqda...';
+  openModal('elaCompareModal');
+
+  try {
+    const res = await fetch(`/api/certificates/${certId}/ela-image`);
+    if (!res.ok) {
+      loadEl.textContent = '⚠️ Ushbu fayl uchun ELA xaritasi yaratib bo\'lmadi (PDF yoki buzilgan fayl).';
+      return;
+    }
+    const blob = await res.blob();
+    if (activeElaBlobUrl) URL.revokeObjectURL(activeElaBlobUrl);
+    activeElaBlobUrl = URL.createObjectURL(blob);
+    heatImg.src = activeElaBlobUrl;
+    heatImg.style.display = 'block';
+    loadEl.style.display = 'none';
+  } catch (err) {
+    loadEl.textContent = '⚠️ Tarmoq xatosi';
+  }
+}
+
+function applyForensicSummaryToIzoh(certId) {
+  const c = (state.certificates || []).find(x => x.id === certId);
+  if (!c || !c.forensicSummary) return;
+  certExpandedReviewIds.add(certId);
+  renderCertsTable();
+  const inp = document.getElementById(`certIzoh_${certId}`);
+  if (inp) {
+    inp.value = c.forensicSummary;
+    inp.focus();
+  }
+}
+
+function getTrustBadgeHtml(c) {
+  const score = typeof c.trustScore === 'number' ? c.trustScore : -1;
+  if (score < 0) {
+    return '<span class="trust-pill unscanned">🔬 Tekshirilmagan</span>';
+  }
+  if (score >= 75) {
+    return `<span class="trust-pill safe">🛡️ Ishonchli · ${score}%</span>`;
+  }
+  if (score >= 45) {
+    return `<span class="trust-pill warn">⚠️ Shubhali · ${score}%</span>`;
+  }
+  return `<span class="trust-pill danger">🚨 Soxta xavfi · ${score}%</span>`;
+}
+
+function renderForensicPanelHtml(c, isPdf) {
+  const score = typeof c.trustScore === 'number' ? c.trustScore : -1;
+  const panelCls = score < 0 ? '' : (score >= 75 ? 'verdict-safe' : (score >= 45 ? 'verdict-warn' : 'verdict-danger'));
+  const barColor = score >= 75 ? 'var(--green)' : (score >= 45 ? 'var(--gold)' : 'var(--red)');
+
+  let checks = [];
+  if (c.forensicDetails) {
+    try {
+      const parsed = JSON.parse(c.forensicDetails);
+      if (Array.isArray(parsed)) checks = parsed;
+    } catch (e) {}
+  }
+
+  const checksHtml = checks.length > 0
+    ? `<div class="forensic-checks-grid">
+         ${checks.map(ch => {
+           const st = (ch.status || 'INFO').toUpperCase();
+           const icon = st === 'PASS' ? '✅' : (st === 'FAIL' ? '❌' : (st === 'WARN' ? '⚠️' : 'ℹ️'));
+           const stCls = st === 'PASS' ? 'st-pass' : (st === 'FAIL' ? 'st-fail' : (st === 'WARN' ? 'st-warn' : ''));
+           return `
+             <div class="forensic-check-item ${stCls}">
+               <span style="flex-shrink:0;">${icon}</span>
+               <div style="min-width:0;">
+                 <span class="forensic-check-title">${escapeHtml(ch.title || ch.layer || '')}</span>
+                 <span class="forensic-check-detail">${escapeHtml(ch.detail || '')}</span>
+               </div>
+             </div>
+           `;
+         }).join('')}
+       </div>`
+    : `<div style="font-size:12.5px; color:var(--muted);">7 bosqichli tekshiruv hali ishga tushirilmagan — <b>«🔬 Chuqur tekshirish»</b> tugmasini bosing (SHA-256, dHash, Metadata/Photoshop, ELA piksel tahlili, QR domen, jonli baza tekshiruvi).</div>`;
+
+  return `
+    <div class="forensic-panel ${panelCls}">
+      <div class="forensic-head">
+        <div class="forensic-score-wrap">
+          ${getTrustBadgeHtml(c)}
+          ${score >= 0 ? `<div class="trust-bar"><div class="trust-bar-fill" style="width:${score}%; background:${barColor};"></div></div>` : ''}
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn small" onclick="runCertForensics(${c.id})">🔬 Chuqur tekshirish</button>
+          ${c.fileUrl && !isPdf ? `<button type="button" class="btn small" onclick="openElaModal(${c.id})">🔥 ELA Xaritasi</button>` : ''}
+          ${score >= 0 && score < 75 && c.forensicSummary ? `<button type="button" class="btn small" onclick="applyForensicSummaryToIzoh(${c.id})" title="Tekshiruv xulosasini rad etish izohiga ko'chirish">⚡ Xulosani izohga</button>` : ''}
+        </div>
+      </div>
+      ${checksHtml}
+    </div>
+  `;
+}
+
 function renderCertsTable() {
   const tbody = document.getElementById('certsTableBody');
   const cardsContainer = document.getElementById('certsCardsContainer');
@@ -1176,7 +1330,12 @@ function renderCertsTable() {
       <td><span class="tag tag-purple">${escapeHtml(c.category)}</span></td>
       <td><b>${escapeHtml(c.title)}</b>${c.reviewNote ? `<div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Izoh: ${escapeHtml(c.reviewNote)}</div>` : ''}</td>
       <td><span class="tag tag-green">${escapeHtml(c.score || '-')}</span></td>
-      <td>${qrBadge}</td>
+      <td>
+        <div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">
+          ${qrBadge}
+          ${typeof c.trustScore === 'number' && c.trustScore >= 0 ? getTrustBadgeHtml(c) : ''}
+        </div>
+      </td>
       <td>${escapeHtml(c.issueDate || '')}</td>
       <td>
         ${c.fileUrl ? `<button type="button" class="btn small" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')} (${escapeAttr(c.score || '-')})')">👁 Ko'rish</button>` : '<span style="color:var(--faint); font-size:12px;">Yo\'q</span>'}
@@ -1322,6 +1481,7 @@ function renderCertVerifyCards(container, list) {
           </div>
 
           ${qrHtml}
+          ${renderForensicPanelHtml(c, isPdf)}
           ${reviewDisplayHtml}
           ${modControlsHtml}
         </div>
@@ -1960,6 +2120,12 @@ async function saveCertificateFromModal() {
     reviewedAt: existingCert ? (existingCert.reviewedAt || '') : '',
     qrDetected: qrDetected,
     qrContent: qrContent,
+    fileSha256: (!file && existingCert) ? (existingCert.fileSha256 || '') : '',
+    imagePhash: (!file && existingCert) ? (existingCert.imagePhash || '') : '',
+    trustScore: (!file && existingCert && typeof existingCert.trustScore === 'number') ? existingCert.trustScore : -1,
+    forensicVerdict: (!file && existingCert) ? (existingCert.forensicVerdict || '') : '',
+    forensicSummary: (!file && existingCert) ? (existingCert.forensicSummary || '') : '',
+    forensicDetails: (!file && existingCert) ? (existingCert.forensicDetails || '[]') : '[]',
     submittedBy: existingCert ? (existingCert.submittedBy || 'Admin') : 'Admin'
   };
 

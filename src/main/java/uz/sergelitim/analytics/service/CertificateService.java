@@ -49,6 +49,13 @@ public class CertificateService {
         c.setSubmittedChatId(rs.wasNull() ? null : chatIdVal);
         c.setQrContent(rs.getString("qr_content"));
         c.setQrDetected(rs.getInt("qr_detected") == 1);
+        c.setFileSha256(rs.getString("file_sha256"));
+        c.setImagePhash(rs.getString("image_phash"));
+        int ts = rs.getInt("trust_score");
+        c.setTrustScore(rs.wasNull() ? -1 : ts);
+        c.setForensicVerdict(rs.getString("forensic_verdict"));
+        c.setForensicSummary(rs.getString("forensic_summary"));
+        c.setForensicDetails(rs.getString("forensic_details"));
         c.setSubmittedBy(rs.getString("submitted_by"));
         c.setCreatedAt(rs.getString("created_at"));
         return c;
@@ -176,8 +183,8 @@ public class CertificateService {
         if (c.getId() == null) {
             String sql = """
                 INSERT INTO certificates
-                (student_id, category, title, score, issuer, issue_date, file_url, verified, status, review_note, reviewed_by, reviewed_at, submitted_chat_id, qr_content, qr_detected, submitted_by)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (student_id, category, title, score, issuer, issue_date, file_url, verified, status, review_note, reviewed_by, reviewed_at, submitted_chat_id, qr_content, qr_detected, file_sha256, image_phash, trust_score, forensic_verdict, forensic_summary, forensic_details, submitted_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """;
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
@@ -200,7 +207,13 @@ public class CertificateService {
                 }
                 ps.setString(14, c.getQrContent() != null ? c.getQrContent() : "");
                 ps.setInt(15, c.isQrDetected() ? 1 : 0);
-                ps.setString(16, c.getSubmittedBy() != null ? c.getSubmittedBy() : "Admin");
+                ps.setString(16, c.getFileSha256() != null ? c.getFileSha256() : "");
+                ps.setString(17, c.getImagePhash() != null ? c.getImagePhash() : "");
+                ps.setInt(18, c.getTrustScore());
+                ps.setString(19, c.getForensicVerdict() != null ? c.getForensicVerdict() : "");
+                ps.setString(20, c.getForensicSummary() != null ? c.getForensicSummary() : "");
+                ps.setString(21, c.getForensicDetails() != null ? c.getForensicDetails() : "[]");
+                ps.setString(22, c.getSubmittedBy() != null ? c.getSubmittedBy() : "Admin");
                 ps.executeUpdate();
                 try (ResultSet rs = ps.getGeneratedKeys()) {
                     if (rs.next()) c.setId(rs.getLong(1));
@@ -211,7 +224,7 @@ public class CertificateService {
         } else {
             String sql = """
                 UPDATE certificates
-                SET student_id=?, category=?, title=?, score=?, issuer=?, issue_date=?, file_url=?, verified=?, status=?, review_note=?, reviewed_by=?, reviewed_at=?, qr_content=?, qr_detected=?
+                SET student_id=?, category=?, title=?, score=?, issuer=?, issue_date=?, file_url=?, verified=?, status=?, review_note=?, reviewed_by=?, reviewed_at=?, qr_content=?, qr_detected=?, file_sha256=?, image_phash=?, trust_score=?, forensic_verdict=?, forensic_summary=?, forensic_details=?
                 WHERE id=?
             """;
             try (Connection conn = db.getConnection();
@@ -230,7 +243,13 @@ public class CertificateService {
                 ps.setString(12, c.getReviewedAt() != null ? c.getReviewedAt() : "");
                 ps.setString(13, c.getQrContent() != null ? c.getQrContent() : "");
                 ps.setInt(14, c.isQrDetected() ? 1 : 0);
-                ps.setLong(15, c.getId());
+                ps.setString(15, c.getFileSha256() != null ? c.getFileSha256() : "");
+                ps.setString(16, c.getImagePhash() != null ? c.getImagePhash() : "");
+                ps.setInt(17, c.getTrustScore());
+                ps.setString(18, c.getForensicVerdict() != null ? c.getForensicVerdict() : "");
+                ps.setString(19, c.getForensicSummary() != null ? c.getForensicSummary() : "");
+                ps.setString(20, c.getForensicDetails() != null ? c.getForensicDetails() : "[]");
+                ps.setLong(21, c.getId());
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();
@@ -282,6 +301,30 @@ public class CertificateService {
             ps.setInt(1, detected ? 1 : 0);
             ps.setString(2, content != null ? content : "");
             ps.setLong(3, id);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return getCertificateById(id);
+    }
+
+    public Certificate updateForensics(Long id, Certificate c) {
+        String sql = """
+            UPDATE certificates
+            SET qr_detected=?, qr_content=?, file_sha256=?, image_phash=?, trust_score=?, forensic_verdict=?, forensic_summary=?, forensic_details=?
+            WHERE id=?
+        """;
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, c.isQrDetected() ? 1 : 0);
+            ps.setString(2, c.getQrContent() != null ? c.getQrContent() : "");
+            ps.setString(3, c.getFileSha256() != null ? c.getFileSha256() : "");
+            ps.setString(4, c.getImagePhash() != null ? c.getImagePhash() : "");
+            ps.setInt(5, c.getTrustScore());
+            ps.setString(6, c.getForensicVerdict() != null ? c.getForensicVerdict() : "");
+            ps.setString(7, c.getForensicSummary() != null ? c.getForensicSummary() : "");
+            ps.setString(8, c.getForensicDetails() != null ? c.getForensicDetails() : "[]");
+            ps.setLong(9, id);
             ps.executeUpdate();
         } catch (SQLException e) {
             e.printStackTrace();
