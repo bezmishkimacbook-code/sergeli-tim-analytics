@@ -144,20 +144,25 @@ public class ReportCatalogService {
         // ====================================================
         // 5. ZAKOVAT LIGALARI (5-6-7 | 8-9-10-11)
         // ====================================================
+        addReport("ZAK-00", "Zakovat Ligalari FULL — Katta (8-10) va Kichik (5-7) liga to'liq hisoboti",
+                "ZAKOVAT", "Zakovat Ligalari (5-7 | 8-11)", "Ta’lim va ilm-fan vaziri",
+                "Maktabning barcha 20 ta Zakovat jamoasi (Katta liga 13 jamoa + Kichik liga 7 jamoa): ochkolar, turlar, o'rinlar va to'liq tarkiblar.",
+                List.of("Katta liga (8-10)", "Kichik liga (5-7)", "Jami jamoalar", "Ochkolar va o'rinlar"), "zakovat");
+
         addReport("ZAK-01", "Zakovat Kichik Ligasi (5, 6, 7-sinflar) turnir jadvali va sarhisobi",
                 "ZAKOVAT", "Zakovat Ligalari (5-7 | 8-11)", "Ta’lim va ilm-fan vaziri",
                 "5-6-7 sinf jamoalari o'rtasidagi Zakovat intellektual o'yini: o'tkazilgan turlar, to'g'ri javoblar soni, to'plangan ochkolar va Kichik liga chempioni.",
-                List.of("Jamoa nomi (Sinf)", "Turlar soni", "To'g'ri javoblar", "Ochkolar", "Kichik liga o'rni"), "event");
+                List.of("Jamoa nomi (Sinf)", "Turlar soni", "To'g'ri javoblar", "Ochkolar", "Kichik liga o'rni"), "zakovat");
 
         addReport("ZAK-02", "Zakovat Katta Ligasi (8, 9, 10, 11-sinflar) chempionati yakuniy protokoli",
                 "ZAKOVAT", "Zakovat Ligalari (5-7 | 8-11)", "Ta’lim va ilm-fan vaziri",
                 "8-9-10-11 sinf jamoalari o'rtasidagi yuqori saviyali intellektual janglar sarhisobi, savollar murakkabligi, chempion jamoa va topshiriqlar protokoli.",
-                List.of("Jamoa nomi (Sinf)", "Sardor F.I.SH.", "Jami ochkolar", "Reyting balli", "Katta liga chempioni"), "event");
+                List.of("Jamoa nomi (Sinf)", "Sardor F.I.SH.", "Jami ochkolar", "Reyting balli", "Katta liga chempioni"), "zakovat");
 
         addReport("ZAK-03", "Zakovat intellektual o'yinlari: Savollar statistikasi va eng yaxshi bilimdonlar",
                 "ZAKOVAT", "Zakovat Ligalari (5-7 | 8-11)", "Fan va innovatsiyalar vaziri",
                 "O'yinlarda eng ko'p to'g'ri javob topgan yakka bilimdonlar, intellektual tezkorlik va faxriy Zakovat kubogi sohiblari ro'yxati.",
-                List.of("Eng yaxshi bilimdon", "Sinfi", "To'g'ri topilgan savollar soni", "Diplom va mukofotlar"), "school");
+                List.of("Eng yaxshi bilimdon", "Sinfi", "To'g'ri topilgan savollar soni", "Diplom va mukofotlar"), "zakovat");
 
         // ====================================================
         // 6. XALQARO VA RESPUBLIKA SERTIFIKATLARI
@@ -202,142 +207,146 @@ public class ReportCatalogService {
 
         Map<String, Object> stats = new LinkedHashMap<>();
 
-        if ("TADBIR".equalsIgnoreCase(category) || ("SPORT".equalsIgnoreCase(category) && "event".equalsIgnoreCase(targetScope))) {
-            stats.put("isEvent", true);
-            stats.put("totalEvents", events.size());
-
-            SchoolEvent ev = "SPORT".equalsIgnoreCase(category)
-                    ? events.stream().filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport")) || (e.getTitle() != null && e.getTitle().toLowerCase().contains("sport"))).findFirst().orElse(!events.isEmpty() ? events.get(0) : null)
-                    : (!events.isEmpty() ? events.get(0) : null);
-            if (ev != null) {
-                List<EventParticipant> parts = eventService.getParticipants(ev.getId());
-                long attended = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
-                long absent = parts.size() - attended;
-                double rate = parts.isEmpty() ? 0.0 : Math.round((attended * 1000.0) / parts.size()) / 10.0;
-                List<String> distinctClasses = new ArrayList<>();
-                if (ev.getParticipatingClasses() != null && !ev.getParticipatingClasses().isBlank()) {
-                    for (String cc : ev.getParticipatingClasses().split(",")) {
-                        if (!cc.trim().isBlank()) distinctClasses.add(cc.trim());
-                    }
-                } else {
-                    distinctClasses.addAll(parts.stream()
-                            .map(EventParticipant::getClassCode)
-                            .filter(c -> c != null && !c.isBlank())
-                            .distinct()
-                            .sorted()
-                            .toList());
-                }
-
-                stats.put("selectedEventTitle", ev.getTitle());
-                stats.put("eventDate", ev.getEventDate() != null ? ev.getEventDate() : "-");
-                stats.put("eventLocation", ev.getLocation() != null ? ev.getLocation() : "Maktab");
-                stats.put("totalRegistered", parts.size());
-                stats.put("attendedCount", attended);
-                stats.put("absentCount", absent);
-                stats.put("attendanceRate", rate);
-                stats.put("participatingClassesCount", distinctClasses.size());
-                stats.put("participatingClasses", distinctClasses);
-                stats.put("participatingClassesStr", distinctClasses.isEmpty() ? "Aniqlanmagan" : String.join(", ", distinctClasses));
-
-                List<Map<String, Object>> rows = new ArrayList<>();
-                for (int i = 0; i < Math.min(12, parts.size()); i++) {
-                    EventParticipant ep = parts.get(i);
-                    Map<String, Object> row = new LinkedHashMap<>();
-                    row.put("id", ep.getId());
-                    row.put("fullName", ep.getStudentName());
-                    row.put("classCode", ep.getClassCode());
-                    row.put("roleOrResult", ep.getRoleOrResult() != null ? ep.getRoleOrResult() : "Ishtirokchi");
-                    row.put("attendance", "QATNASHDI".equalsIgnoreCase(ep.getAttendance()) ? "Qatnashdi" : "Qatnashmadi");
-                    rows.add(row);
-                }
-                preview.put("previewRows", rows);
-            } else {
-                stats.put("selectedEventTitle", "Hozircha tadbirlar kiritilmagan");
-                preview.put("previewRows", Collections.emptyList());
-            }
-        } else if ("ZAKOVAT".equalsIgnoreCase(category)) {
-            List<ZakovatTeam> teams = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
-            stats.put("isEvent", false);
-            stats.put("isZakovat", true);
-            stats.put("totalStudents", students.size());
-            stats.put("totalCerts", certs.size());
-            stats.put("totalTeams", teams.size());
-            stats.put("totalClasses", classes.size());
-            stats.put("avgChsb", Math.round(students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
-            stats.put("avgFinal", Math.round(students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
+        if ("SPORT".equalsIgnoreCase(category)) {
+            List<SchoolEvent> sportEvents = events.stream()
+                    .filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport"))
+                            || (e.getTitle() != null && (e.getTitle().toLowerCase().contains("sport") || e.getTitle().toLowerCase().contains("futbol") || e.getTitle().toLowerCase().contains("kubok"))))
+                    .toList();
+            stats.put("previewType", "SPORT");
+            stats.put("totalSportEvents", sportEvents.size());
+            stats.put("completedCount", sportEvents.stream().filter(e -> "OTKAZILGAN".equalsIgnoreCase(e.getStatus())).count());
+            String champ = sportEvents.stream().filter(e -> e.isHasWinners() && e.getWinnerFirst() != null && !e.getWinnerFirst().isBlank())
+                    .map(SchoolEvent::getWinnerFirst).findFirst().orElse("-");
+            stats.put("championClass", champ);
 
             List<Map<String, Object>> rows = new ArrayList<>();
+            for (SchoolEvent ev : sportEvents) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("title", ev.getTitle());
+                row.put("eventDate", ev.getEventDate() != null ? ev.getEventDate() : "-");
+                row.put("location", ev.getLocation() != null ? ev.getLocation() : "-");
+                row.put("winnerFirst", ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank() ? ev.getWinnerFirst() : "-");
+                row.put("winnerSecond", ev.isHasWinners() && ev.getWinnerSecond() != null && !ev.getWinnerSecond().isBlank() ? ev.getWinnerSecond() : "-");
+                row.put("winnerThird", ev.isHasWinners() && ev.getWinnerThird() != null && !ev.getWinnerThird().isBlank() ? ev.getWinnerThird() : "-");
+                row.put("status", ev.getStatus() != null ? ev.getStatus() : "-");
+                rows.add(row);
+            }
+            preview.put("previewRows", rows);
+        } else if ("TADBIR".equalsIgnoreCase(category)) {
+            stats.put("previewType", "EVENTS_LIST");
+            stats.put("totalEvents", events.size());
+            stats.put("completedEvents", events.stream().filter(e -> "OTKAZILGAN".equalsIgnoreCase(e.getStatus())).count());
+            stats.put("plannedEvents", events.stream().filter(e -> !"OTKAZILGAN".equalsIgnoreCase(e.getStatus())).count());
+            stats.put("withWinners", events.stream().filter(SchoolEvent::isHasWinners).count());
+
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (SchoolEvent ev : events) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("title", ev.getTitle());
+                row.put("category", ev.getCategory() != null ? ev.getCategory() : "-");
+                row.put("eventDate", ev.getEventDate() != null ? ev.getEventDate() : "-");
+                row.put("location", ev.getLocation() != null ? ev.getLocation() : "-");
+                row.put("winnerFirst", ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank() ? ev.getWinnerFirst() : "-");
+                row.put("status", ev.getStatus() != null ? ev.getStatus() : "-");
+                rows.add(row);
+            }
+            preview.put("previewRows", rows);
+        } else if ("ZAKOVAT".equalsIgnoreCase(category)) {
+            List<ZakovatTeam> allTeams = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
+            String upperCode = code != null ? code.toUpperCase(Locale.ROOT) : "";
+            List<ZakovatTeam> teams = allTeams.stream().filter(t -> {
+                String cls = t.getClassCode() != null ? t.getClassCode().trim() : "";
+                String name = t.getTeamName() != null ? t.getTeamName().toLowerCase(Locale.ROOT) : "";
+                boolean isKichik = name.contains("kichik") || cls.startsWith("5-") || cls.startsWith("6-") || cls.startsWith("7-");
+                if ("ZAK-01".equals(upperCode)) return isKichik;
+                if ("ZAK-02".equals(upperCode)) return !isKichik;
+                return true;
+            }).toList();
+
+            stats.put("previewType", "ZAKOVAT");
+            stats.put("totalTeams", teams.size());
+            stats.put("maxScore", teams.stream().mapToDouble(ZakovatTeam::getScore).max().orElse(0.0));
+            stats.put("leaderTeam", !teams.isEmpty() ? teams.get(0).getTeamName() + " (" + teams.get(0).getClassCode() + ")" : "-");
+            stats.put("totalRounds", teams.stream().mapToInt(ZakovatTeam::getRoundsPlayed).max().orElse(0));
+
+            List<Map<String, Object>> rows = new ArrayList<>();
+            int idx = 1;
             for (ZakovatTeam t : teams) {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("id", t.getId());
-                row.put("fullName", t.getTeamName() + (t.getCaptainName() != null && !t.getCaptainName().isBlank() ? " (" + t.getCaptainName() + ")" : ""));
-                row.put("classCode", t.getClassCode());
-                row.put("certCount", t.getRoundsPlayed());
-                row.put("avgChsb", t.getScore());
-                row.put("avgFinal", t.getRankPosition());
-                row.put("phone", "-");
+                row.put("rank", t.getRankPosition() > 0 ? t.getRankPosition() : idx);
+                row.put("teamName", t.getTeamName());
+                row.put("classCode", t.getClassCode() != null ? t.getClassCode() : "-");
+                row.put("captainName", t.getCaptainName() != null ? t.getCaptainName() : "-");
+                row.put("score", t.getScore());
+                row.put("roundsPlayed", t.getRoundsPlayed());
                 rows.add(row);
+                idx++;
             }
             preview.put("previewRows", rows);
         } else if ("VAZIRLIK".equalsIgnoreCase(category)) {
             List<SystemUser> cabinet = roleService.getCabinetMembers();
             long activeCabinet = cabinet.stream().filter(SystemUser::isActive).count();
-            stats.put("isEvent", false);
-            stats.put("isCabinet", true);
+            stats.put("previewType", "CABINET");
             stats.put("totalMinisters", cabinet.size());
             stats.put("activeMinisters", activeCabinet);
             stats.put("totalClasses", classes.size());
-            stats.put("totalStudents", students.size());
-            stats.put("totalCerts", certs.size());
-            stats.put("avgChsb", Math.round(students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
-            stats.put("avgFinal", Math.round(students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
 
             List<Map<String, Object>> rows = new ArrayList<>();
             for (SystemUser u : cabinet) {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("id", u.getId());
-                row.put("fullName", u.getFullName() + " — " + (u.getRoleDisplayName() != null ? u.getRoleDisplayName() : u.getRoleName()));
-                row.put("classCode", u.getClassCode() != null ? u.getClassCode() : "Maktab");
-                row.put("certCount", u.isActive() ? 1 : 0);
-                row.put("avgChsb", "-");
-                row.put("avgFinal", u.isActive() ? "Faol" : "Nofaol");
+                row.put("fullName", u.getFullName());
+                row.put("roleDisplayName", u.getRoleDisplayName() != null ? u.getRoleDisplayName() : u.getRoleName());
+                row.put("classCode", u.getClassCode() != null && !u.getClassCode().isBlank() ? u.getClassCode() : "Maktab");
                 row.put("phone", u.getPhone() != null ? u.getPhone() : "-");
+                row.put("status", u.isActive() ? "Faol" : "Nofaol");
+                rows.add(row);
+            }
+            preview.put("previewRows", rows);
+        } else if ("SERTIFIKAT".equalsIgnoreCase(category)) {
+            stats.put("previewType", "CERT");
+            stats.put("totalCerts", certs.size());
+            stats.put("ieltsCount", certs.stream().filter(c -> "IELTS".equalsIgnoreCase(c.getCategory())).count());
+            stats.put("satCount", certs.stream().filter(c -> "SAT".equalsIgnoreCase(c.getCategory())).count());
+            stats.put("cefrCount", certs.stream().filter(c -> "CEFR".equalsIgnoreCase(c.getCategory())).count());
+
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (int i = 0; i < Math.min(20, certs.size()); i++) {
+                Certificate c = certs.get(i);
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("studentName", c.getStudentName() != null ? c.getStudentName() : "-");
+                row.put("classCode", c.getClassCode() != null ? c.getClassCode() : "-");
+                row.put("category", c.getCategory() != null ? c.getCategory() : "-");
+                row.put("title", c.getTitle() != null ? c.getTitle() : "-");
+                row.put("score", c.getScore() != null ? c.getScore() : "-");
+                row.put("issueDate", c.getIssueDate() != null ? c.getIssueDate() : "-");
                 rows.add(row);
             }
             preview.put("previewRows", rows);
         } else {
-            // CHSB / SERTIFIKAT / Academic
-            int totalStudents = students.size();
-            int totalCerts = certs.size();
-            int totalEvents = events.size();
+            // CHSB / Academic
+            List<BsbChsb> assessments = bsbChsbService.getAll();
+            double avgFinal = assessments.stream().mapToDouble(BsbChsb::getFinalScore).filter(v -> v > 0).average().orElse(0.0);
+            double avgChsb = assessments.stream().mapToDouble(BsbChsb::getChsbScore).filter(v -> v > 0).average().orElse(0.0);
+            long honorsCount = assessments.stream().filter(b -> b.getFinalScore() >= 86).count();
+            long atRiskCount = assessments.stream().filter(b -> b.getFinalScore() > 0 && b.getFinalScore() < 60).count();
 
-            double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
-            double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
-
-            long atRiskCount = students.stream().filter(s -> s.getAvgFinal() > 0 && s.getAvgFinal() < 60).count();
-            long honorsCount = students.stream().filter(s -> s.getAvgFinal() >= 86).count();
-
-            stats.put("isEvent", false);
-            stats.put("totalStudents", totalStudents);
-            stats.put("totalCerts", totalCerts);
-            stats.put("totalEvents", totalEvents);
-            stats.put("totalClasses", classes.size());
-            stats.put("avgFinal", Math.round(avgFinal * 10.0) / 10.0);
+            stats.put("previewType", "CHSB");
+            stats.put("totalRecords", assessments.size());
             stats.put("avgChsb", Math.round(avgChsb * 10.0) / 10.0);
-            stats.put("atRiskCount", atRiskCount);
+            stats.put("avgFinal", Math.round(avgFinal * 10.0) / 10.0);
             stats.put("honorsCount", honorsCount);
+            stats.put("atRiskCount", atRiskCount);
 
             List<Map<String, Object>> rows = new ArrayList<>();
-            for (int i = 0; i < Math.min(10, students.size()); i++) {
-                Student s = students.get(i);
+            for (int i = 0; i < Math.min(20, assessments.size()); i++) {
+                BsbChsb b = assessments.get(i);
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("id", s.getId());
-                row.put("fullName", s.getFullName());
-                row.put("classCode", s.getClassCode());
-                row.put("certCount", s.getCertCount());
-                row.put("avgChsb", s.getAvgChsb());
-                row.put("avgFinal", s.getAvgFinal());
-                row.put("phone", s.getPhone());
+                row.put("studentName", b.getStudentName() != null ? b.getStudentName() : "-");
+                row.put("classCode", b.getClassCode() != null ? b.getClassCode() : "-");
+                row.put("subject", b.getSubject() != null ? b.getSubject() : "-");
+                row.put("quarter", b.getQuarter() + "-chorak");
+                row.put("chsbScore", b.getChsbScore());
+                row.put("finalScore", b.getFinalScore());
                 rows.add(row);
             }
             preview.put("previewRows", rows);

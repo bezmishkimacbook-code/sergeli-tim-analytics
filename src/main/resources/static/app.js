@@ -2675,10 +2675,10 @@ function renderCatalogSpotlight() {
       </div>
       <p class="spotlight-desc">Katta liga (13 jamoa) va Kichik liga (7 jamoa) to'liq turnir jadvali, ochkolar, turlar va tarkiblar.</p>
       <div class="spotlight-actions">
-        <button class="btn small" onclick="openReportPreview('ZAK-01')">👁 Ko'rish</button>
-        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('ZAK-01', 'xlsx')">XLSX</button>
-        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('ZAK-01', 'docx')">DOCX</button>
-        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('ZAK-01', 'pdf')">PDF</button>
+        <button class="btn small" onclick="openReportPreview('ZAK-00')">👁 Ko'rish</button>
+        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('ZAK-00', 'xlsx')">XLSX</button>
+        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('ZAK-00', 'docx')">DOCX</button>
+        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('ZAK-00', 'pdf')">PDF</button>
       </div>
     </div>
 
@@ -2968,50 +2968,127 @@ async function openReportPreview(code) {
     document.getElementById('prevModalDesc').textContent = data.description || '';
     document.getElementById('prevModalSignatory').textContent = `Mas'ul: ${data.responsible || 'Rahbariyat'}`;
 
-    // Stats
+    // Stats & Table tailored strictly to previewType
     const statsGrid = document.getElementById('prevModalStatsGrid');
     const s = data.stats || {};
     const thead = document.getElementById('prevModalTableHead');
+    const tbody = document.getElementById('prevModalTableBody');
+    const rows = data.previewRows || [];
+    const pType = s.previewType || (s.isEvent ? 'EVENTS_LIST' : 'CHSB');
 
-    if (s.isEvent) {
+    if (pType === 'ZAKOVAT') {
+      statsGrid.innerHTML = `
+        <div class="preview-stat-box"><span class="val">${s.totalTeams || 0}</span><span class="lbl">Jamoalar soni</span></div>
+        <div class="preview-stat-box"><span class="val">${escapeHtml(s.leaderTeam || '-')}</span><span class="lbl">Peshqadam</span></div>
+        <div class="preview-stat-box"><span class="val">${s.maxScore || 0}</span><span class="lbl">Eng yuqori ball</span></div>
+        <div class="preview-stat-box"><span class="val">${s.totalRounds || 0}</span><span class="lbl">Turlar soni</span></div>
+      `;
+      if (thead) thead.innerHTML = '<th>O\'rin</th><th>Jamoa nomi</th><th>Sinf</th><th>Sardor va tarkib</th><th>Ball</th><th>Turlar</th>';
+      tbody.innerHTML = rows.length === 0
+        ? '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">Zakovat jamoalari mavjud emas</td></tr>'
+        : rows.map(r => `
+          <tr>
+            <td><b>#${r.rank || '-'}</b></td>
+            <td><b>${escapeHtml(r.teamName || '-')}</b></td>
+            <td><span class="tag tag-blue">${escapeHtml(r.classCode || '-')}</span></td>
+            <td style="font-size:12px;">${escapeHtml(r.captainName || '-')}</td>
+            <td><span class="tag tag-green">${r.score ?? 0}</span></td>
+            <td>${r.roundsPlayed ?? 0}</td>
+          </tr>`).join('');
+    } else if (pType === 'SPORT') {
+      statsGrid.innerHTML = `
+        <div class="preview-stat-box"><span class="val">${s.totalSportEvents || 0}</span><span class="lbl">Sport musobaqalari</span></div>
+        <div class="preview-stat-box"><span class="val">${s.completedCount || 0}</span><span class="lbl">Yakunlangan</span></div>
+        <div class="preview-stat-box"><span class="val">${escapeHtml(s.championClass || '-')}</span><span class="lbl">Chempion sinf</span></div>
+      `;
+      if (thead) thead.innerHTML = '<th>№</th><th>Musobaqa nomi</th><th>Sana</th><th>1-o\'rin</th><th>2-o\'rin</th><th>3-o\'rin</th>';
+      tbody.innerHTML = rows.length === 0
+        ? '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">Sport musobaqalari mavjud emas</td></tr>'
+        : rows.map((r, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><b>${escapeHtml(r.title || '-')}</b></td>
+            <td>${escapeHtml(r.eventDate || '-')}</td>
+            <td><span class="tag tag-green">${escapeHtml(r.winnerFirst || '-')}</span></td>
+            <td><span class="tag tag-blue">${escapeHtml(r.winnerSecond || '-')}</span></td>
+            <td><span class="tag tag-orange">${escapeHtml(r.winnerThird || '-')}</span></td>
+          </tr>`).join('');
+    } else if (pType === 'EVENTS_LIST') {
       statsGrid.innerHTML = `
         <div class="preview-stat-box"><span class="val">${s.totalEvents || 0}</span><span class="lbl">Jami tadbirlar</span></div>
-        <div class="preview-stat-box"><span class="val">${s.totalRegistered || 0}</span><span class="lbl">Ro'yxatdagilar</span></div>
-        <div class="preview-stat-box"><span class="val">${s.attendedCount || 0}</span><span class="lbl">Qatnashganlar</span></div>
-        <div class="preview-stat-box"><span class="val">${s.attendanceRate || '0'}%</span><span class="lbl">Davomat ko'rsatkichi</span></div>
-        <div class="preview-stat-box"><span class="val">${s.participatingClassesCount || 0} ta</span><span class="lbl">Ishtirok etgan sinflar</span></div>
-        <div class="preview-stat-box"><span class="val">${escapeHtml(s.eventDate || '-')}</span><span class="lbl">O'tkazilgan sana</span></div>
+        <div class="preview-stat-box"><span class="val">${s.completedEvents || 0}</span><span class="lbl">O'tkazilgan</span></div>
+        <div class="preview-stat-box"><span class="val">${s.plannedEvents || 0}</span><span class="lbl">Rejalashtirilgan</span></div>
+        <div class="preview-stat-box"><span class="val">${s.withWinners || 0}</span><span class="lbl">G'oliblar bilan</span></div>
       `;
-
-      if (thead) {
-        thead.innerHTML = `
-          <th>№</th>
-          <th>O'quvchi (F.I.SH.)</th>
-          <th>Sinf</th>
-          <th>Tadbirdagi roli</th>
-          <th>Davomat holati</th>
-        `;
-      }
+      if (thead) thead.innerHTML = '<th>№</th><th>Tadbir nomi</th><th>Yo\'nalish</th><th>Sana</th><th>G\'olib</th><th>Holat</th>';
+      tbody.innerHTML = rows.length === 0
+        ? '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">Tadbirlar mavjud emas</td></tr>'
+        : rows.map((r, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><b>${escapeHtml(r.title || '-')}</b></td>
+            <td><span class="tag tag-purple">${escapeHtml(r.category || '-')}</span></td>
+            <td>${escapeHtml(r.eventDate || '-')}</td>
+            <td><span class="tag tag-green">${escapeHtml(r.winnerFirst || '-')}</span></td>
+            <td>${escapeHtml(r.status || '-')}</td>
+          </tr>`).join('');
+    } else if (pType === 'CABINET') {
+      statsGrid.innerHTML = `
+        <div class="preview-stat-box"><span class="val">${s.totalMinisters || 0}</span><span class="lbl">Vazirlar soni</span></div>
+        <div class="preview-stat-box"><span class="val">${s.activeMinisters || 0}</span><span class="lbl">Faol a'zolar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.totalClasses || 0}</span><span class="lbl">Sinflar</span></div>
+      `;
+      if (thead) thead.innerHTML = '<th>№</th><th>Lavozim</th><th>F.I.SH.</th><th>Sinf</th><th>Telefon</th><th>Holat</th>';
+      tbody.innerHTML = rows.length === 0
+        ? '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">Parlament a\'zolari mavjud emas</td></tr>'
+        : rows.map((r, i) => `
+          <tr>
+            <td>${i + 1}</td>
+            <td><span class="tag tag-blue">${escapeHtml(r.roleDisplayName || '-')}</span></td>
+            <td><b>${escapeHtml(r.fullName || '-')}</b></td>
+            <td>${escapeHtml(r.classCode || '-')}</td>
+            <td>${escapeHtml(r.phone || '-')}</td>
+            <td><span class="tag tag-green">${escapeHtml(r.status || '-')}</span></td>
+          </tr>`).join('');
+    } else if (pType === 'CERT') {
+      statsGrid.innerHTML = `
+        <div class="preview-stat-box"><span class="val">${s.totalCerts || 0}</span><span class="lbl">Jami sertifikatlar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.ieltsCount || 0}</span><span class="lbl">IELTS</span></div>
+        <div class="preview-stat-box"><span class="val">${s.satCount || 0}</span><span class="lbl">SAT</span></div>
+        <div class="preview-stat-box"><span class="val">${s.cefrCount || 0}</span><span class="lbl">CEFR / Milliy</span></div>
+      `;
+      if (thead) thead.innerHTML = '<th>O\'quvchi</th><th>Sinf</th><th>Yo\'nalish</th><th>Sertifikat</th><th>Ball</th><th>Sana</th>';
+      tbody.innerHTML = rows.length === 0
+        ? '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">Sertifikatlar mavjud emas</td></tr>'
+        : rows.map(r => `
+          <tr>
+            <td><b>${escapeHtml(r.studentName || '-')}</b></td>
+            <td><span class="tag tag-blue">${escapeHtml(r.classCode || '-')}</span></td>
+            <td><span class="tag tag-purple">${escapeHtml(r.category || '-')}</span></td>
+            <td><b>${escapeHtml(r.title || '-')}</b></td>
+            <td><span class="tag tag-green">${escapeHtml(r.score || '-')}</span></td>
+            <td>${escapeHtml(r.issueDate || '-')}</td>
+          </tr>`).join('');
     } else {
       statsGrid.innerHTML = `
-        <div class="preview-stat-box"><span class="val">${s.totalStudents || 0}</span><span class="lbl">Jami o'quvchilar</span></div>
-        <div class="preview-stat-box"><span class="val">${s.totalCerts || 0}</span><span class="lbl">Sertifikatlar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.totalRecords || 0}</span><span class="lbl">Baholar soni</span></div>
         <div class="preview-stat-box"><span class="val">${s.avgChsb || '0.0'}</span><span class="lbl">O'rtacha CHSB</span></div>
         <div class="preview-stat-box"><span class="val">${s.avgFinal || '0.0'}</span><span class="lbl">Yakuniy ball</span></div>
-        <div class="preview-stat-box"><span class="val">${s.honorsCount || 0}</span><span class="lbl">A'lochilar</span></div>
+        <div class="preview-stat-box"><span class="val">${s.honorsCount || 0}</span><span class="lbl">A'lochilar (86+)</span></div>
         <div class="preview-stat-box"><span class="val">${s.atRiskCount || 0}</span><span class="lbl">Qarzdorlar (&lt;60)</span></div>
       `;
-
-      if (thead) {
-        thead.innerHTML = `
-          <th>F.I.SH.</th>
-          <th>Sinf</th>
-          <th>Sertifikatlar</th>
-          <th>CHSB (maks 40)</th>
-          <th>Yakuniy ball (maks 100)</th>
-          <th>Telefon</th>
-        `;
-      }
+      if (thead) thead.innerHTML = '<th>O\'quvchi</th><th>Sinf</th><th>Fan</th><th>Chorak</th><th>CHSB (40)</th><th>Yakuniy (100)</th>';
+      tbody.innerHTML = rows.length === 0
+        ? '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">CHSB baholari hali kiritilmagan</td></tr>'
+        : rows.map(r => `
+          <tr>
+            <td><b>${escapeHtml(r.studentName || '-')}</b></td>
+            <td><span class="tag tag-blue">${escapeHtml(r.classCode || '-')}</span></td>
+            <td>${escapeHtml(r.subject || '-')}</td>
+            <td>${escapeHtml(r.quarter || '-')}</td>
+            <td><b>${r.chsbScore ?? 0}</b></td>
+            <td><b>${r.finalScore ?? 0}</b></td>
+          </tr>`).join('');
     }
 
     // Indicators
@@ -3020,36 +3097,6 @@ async function openReportPreview(code) {
     indWrap.innerHTML = indicators.map(ind => `
       <span class="tag" style="background:rgba(0,113,227,0.12); color:#0071e3; border:1px solid rgba(0,113,227,0.25);">${escapeHtml(ind)}</span>
     `).join('');
-
-    // Table rows
-    const tbody = document.getElementById('prevModalTableBody');
-    const rows = data.previewRows || [];
-    if (rows.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding:18px; color:var(--muted);">Ma\'lumotlar mavjud emas</td></tr>';
-    } else {
-      if (s.isEvent) {
-        tbody.innerHTML = rows.map((r, idx) => `
-          <tr>
-            <td>${idx + 1}</td>
-            <td><b>${escapeHtml(r.fullName || '-')}</b></td>
-            <td><span class="tag tag-blue">${escapeHtml(r.classCode || '-')}</span></td>
-            <td>${escapeHtml(r.roleOrResult || 'Ishtirokchi')}</td>
-            <td><span class="tag ${r.attendance === 'Qatnashdi' ? 'tag-green' : 'tag-red'}">${escapeHtml(r.attendance || '-')}</span></td>
-          </tr>
-        `).join('');
-      } else {
-        tbody.innerHTML = rows.map(r => `
-          <tr>
-            <td><b>${escapeHtml(r.fullName)}</b></td>
-            <td><b>${escapeHtml(r.classCode)}</b></td>
-            <td><span class="tag tag-green">${r.certCount || 0} ta</span></td>
-            <td><b>${r.avgChsb || '0.0'}</b></td>
-            <td><b>${r.avgFinal || '0.0'}</b></td>
-            <td>${escapeHtml(r.phone || '-')}</td>
-          </tr>
-        `).join('');
-      }
-    }
 
     // Export btns
     const btns = document.getElementById('prevModalExportBtns');

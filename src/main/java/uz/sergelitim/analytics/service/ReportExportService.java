@@ -130,6 +130,28 @@ public class ReportExportService {
         return false;
     }
 
+    private List<ZakovatTeam> filterZakovatTeamsByCode(String code) {
+        List<ZakovatTeam> all = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
+        String upper = code != null ? code.toUpperCase(Locale.ROOT).trim() : "";
+        return all.stream().filter(t -> {
+            String cls = t.getClassCode() != null ? t.getClassCode().trim() : "";
+            String name = t.getTeamName() != null ? t.getTeamName().toLowerCase(Locale.ROOT) : "";
+            boolean isKichik = name.contains("kichik") || cls.startsWith("5-") || cls.startsWith("6-") || cls.startsWith("7-");
+            if ("ZAK-01".equals(upper)) return isKichik;
+            if ("ZAK-02".equals(upper)) return !isKichik;
+            return true;
+        }).collect(Collectors.toList());
+    }
+
+    private List<SchoolEvent> filterSportEvents() {
+        return eventService.getAllEvents().stream()
+                .filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport"))
+                        || (e.getTitle() != null && (e.getTitle().toLowerCase().contains("sport")
+                        || e.getTitle().toLowerCase().contains("futbol")
+                        || e.getTitle().toLowerCase().contains("kubok"))))
+                .collect(Collectors.toList());
+    }
+
     private List<Certificate> filterCertificates(ReportRequest req, List<Student> scopedStudents) {
         List<Certificate> all = certificateService.getAllCertificates();
         String scope = req.getScope();
@@ -532,11 +554,11 @@ public class ReportExportService {
                 Sheet spSheet = wb.createSheet("Sport chempionatlari");
                 int r = 0;
                 Row tRow = spSheet.createRow(r++);
-                tRow.createCell(0).setCellValue("SERGELI TIM — MAKTAB SPORT MUSOBAQALARI VA CHEMPIONATLARI");
+                tRow.createCell(0).setCellValue("SERGELI TIM — MAKTAB SPORT MUSOBAQALARI VA CHEMPIONATLARI (" + code + ")");
                 tRow.getCell(0).setCellStyle(titleStyle);
                 r++;
 
-                String[] headers = {"№", "Musobaqa nomi", "Sana", "Joylashuv", "G'olib sinf", "Holati"};
+                String[] headers = {"№", "Musobaqa nomi", "Sana", "Joylashuv", "1-o'rin", "2-o'rin", "3-o'rin", "Holati", "Natijalar va tavsif"};
                 Row h = spSheet.createRow(r++);
                 for (int i = 0; i < headers.length; i++) {
                     Cell c = h.createCell(i);
@@ -545,57 +567,120 @@ public class ReportExportService {
                 }
 
                 int num = 1;
-                for (SchoolEvent ev : events.stream().filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport")) || (e.getTitle() != null && e.getTitle().toLowerCase().contains("sport"))).toList()) {
+                for (SchoolEvent ev : filterSportEvents()) {
                     Row row = spSheet.createRow(r++);
                     row.createCell(0).setCellValue(num++);
-                    row.createCell(1).setCellValue(ev.getTitle());
+                    row.createCell(1).setCellValue(ev.getTitle() != null ? ev.getTitle() : "-");
                     row.createCell(2).setCellValue(ev.getEventDate() != null ? ev.getEventDate() : "-");
-                    row.createCell(3).setCellValue(ev.getLocation() != null ? ev.getLocation() : "Maktab sport zali");
-                    String winner = (ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank()) ? ev.getWinnerFirst() : "-";
-                    row.createCell(4).setCellValue(winner);
-                    row.createCell(5).setCellValue(ev.getStatus() != null ? ev.getStatus() : "O'tkazilgan");
-                    for (int j = 0; j < 6; j++) row.getCell(j).setCellStyle(dataStyle);
+                    row.createCell(3).setCellValue(ev.getLocation() != null ? ev.getLocation() : "Maktab sport maydoni");
+                    row.createCell(4).setCellValue(ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank() ? ev.getWinnerFirst() : "-");
+                    row.createCell(5).setCellValue(ev.isHasWinners() && ev.getWinnerSecond() != null && !ev.getWinnerSecond().isBlank() ? ev.getWinnerSecond() : "-");
+                    row.createCell(6).setCellValue(ev.isHasWinners() && ev.getWinnerThird() != null && !ev.getWinnerThird().isBlank() ? ev.getWinnerThird() : "-");
+                    row.createCell(7).setCellValue(ev.getStatus() != null ? ev.getStatus() : "O'tkazilgan");
+                    row.createCell(8).setCellValue(ev.getDescription() != null ? ev.getDescription() : "-");
+                    for (int j = 0; j < 9; j++) row.getCell(j).setCellStyle(dataStyle);
                 }
 
                 r++;
                 Row signRow = spSheet.createRow(r++);
-                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab ma'muriyati va Sport koordinatori (imzo: ___________)");
+                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab ma'muriyati va Sport vaziri (imzo: ___________)");
                 for (int i = 0; i < headers.length; i++) spSheet.autoSizeColumn(i);
                 wb.write(out);
                 return out.toByteArray();
             } else if (code.startsWith("ZAK")) {
-                Sheet zakSheet = wb.createSheet("Zakovat Ligasi");
-                int r = 0;
-                Row tRow = zakSheet.createRow(r++);
-                tRow.createCell(0).setCellValue("SERGELI TIM — INTELLEKTUAL ZAKOVAT VA BILIMDONLAR LIGASI");
-                tRow.getCell(0).setCellStyle(titleStyle);
-                r++;
+                List<ZakovatTeam> allZak = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
+                List<ZakovatTeam> katta = allZak.stream().filter(t -> {
+                    String cls = t.getClassCode() != null ? t.getClassCode().trim() : "";
+                    String name = t.getTeamName() != null ? t.getTeamName().toLowerCase(Locale.ROOT) : "";
+                    return !(name.contains("kichik") || cls.startsWith("5-") || cls.startsWith("6-") || cls.startsWith("7-"));
+                }).toList();
+                List<ZakovatTeam> kichik = allZak.stream().filter(t -> {
+                    String cls = t.getClassCode() != null ? t.getClassCode().trim() : "";
+                    String name = t.getTeamName() != null ? t.getTeamName().toLowerCase(Locale.ROOT) : "";
+                    return name.contains("kichik") || cls.startsWith("5-") || cls.startsWith("6-") || cls.startsWith("7-");
+                }).toList();
 
-                String[] headers = {"O'rin", "Jamoa nomi", "Sinf", "Jamoa sardori", "To'plangan ochkolar", "O'yinlar soni"};
-                Row h = zakSheet.createRow(r++);
-                for (int i = 0; i < headers.length; i++) {
-                    Cell c = h.createCell(i);
-                    c.setCellValue(headers[i]);
-                    c.setCellStyle(headerStyle);
+                String[] headers = {"O'rin", "Jamoa nomi", "Sinf", "Sardor va tarkib", "To'plangan ochkolar", "O'ynalgan turlar"};
+                boolean includeKatta = !"ZAK-01".equals(code);
+                boolean includeKichik = !"ZAK-02".equals(code);
+
+                if (includeKatta) {
+                    Sheet kattaSheet = wb.createSheet("Katta liga (8-10)");
+                    int r = 0;
+                    Row tRow = kattaSheet.createRow(r++);
+                    tRow.createCell(0).setCellValue("SERGELI TIM — ZAKOVAT KATTA LIGASI (8-10 SINFLAR)");
+                    tRow.getCell(0).setCellStyle(titleStyle);
+                    r++;
+                    Row h = kattaSheet.createRow(r++);
+                    for (int i = 0; i < headers.length; i++) { Cell c = h.createCell(i); c.setCellValue(headers[i]); c.setCellStyle(headerStyle); }
+                    int rNum = 1;
+                    for (ZakovatTeam t : katta) {
+                        Row row = kattaSheet.createRow(r++);
+                        row.createCell(0).setCellValue(t.getRankPosition() > 0 ? t.getRankPosition() : rNum++);
+                        row.createCell(1).setCellValue(t.getTeamName());
+                        row.createCell(2).setCellValue(t.getClassCode() != null ? t.getClassCode() : "-");
+                        row.createCell(3).setCellValue(t.getCaptainName() != null ? t.getCaptainName() : "-");
+                        row.createCell(4).setCellValue(t.getScore());
+                        row.createCell(5).setCellValue(t.getRoundsPlayed());
+                        for (int j = 0; j < 6; j++) row.getCell(j).setCellStyle(dataStyle);
+                    }
+                    for (int i = 0; i < headers.length; i++) kattaSheet.autoSizeColumn(i);
                 }
 
-                List<ZakovatTeam> teams = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
-                int rNum = 1;
-                for (ZakovatTeam t : teams) {
-                    Row row = zakSheet.createRow(r++);
-                    row.createCell(0).setCellValue(t.getRankPosition() > 0 ? t.getRankPosition() : rNum++);
-                    row.createCell(1).setCellValue(t.getTeamName());
-                    row.createCell(2).setCellValue(t.getClassCode() != null ? t.getClassCode() : "-");
-                    row.createCell(3).setCellValue(t.getCaptainName() != null ? t.getCaptainName() : "-");
-                    row.createCell(4).setCellValue(t.getScore());
-                    row.createCell(5).setCellValue(t.getRoundsPlayed());
-                    for (int j = 0; j < 6; j++) row.getCell(j).setCellStyle(dataStyle);
+                if (includeKichik) {
+                    Sheet kichikSheet = wb.createSheet("Kichik liga (5-7)");
+                    int r = 0;
+                    Row tRow = kichikSheet.createRow(r++);
+                    tRow.createCell(0).setCellValue("SERGELI TIM — ZAKOVAT KICHIK LIGASI (5-7 SINFLAR)");
+                    tRow.getCell(0).setCellStyle(titleStyle);
+                    r++;
+                    Row h = kichikSheet.createRow(r++);
+                    for (int i = 0; i < headers.length; i++) { Cell c = h.createCell(i); c.setCellValue(headers[i]); c.setCellStyle(headerStyle); }
+                    int rNum = 1;
+                    for (ZakovatTeam t : kichik) {
+                        Row row = kichikSheet.createRow(r++);
+                        row.createCell(0).setCellValue(t.getRankPosition() > 0 ? t.getRankPosition() : rNum++);
+                        row.createCell(1).setCellValue(t.getTeamName());
+                        row.createCell(2).setCellValue(t.getClassCode() != null ? t.getClassCode() : "-");
+                        row.createCell(3).setCellValue(t.getCaptainName() != null ? t.getCaptainName() : "-");
+                        row.createCell(4).setCellValue(t.getScore());
+                        row.createCell(5).setCellValue(t.getRoundsPlayed());
+                        for (int j = 0; j < 6; j++) row.getCell(j).setCellStyle(dataStyle);
+                    }
+                    for (int i = 0; i < headers.length; i++) kichikSheet.autoSizeColumn(i);
                 }
 
-                r++;
-                Row signRow = zakSheet.createRow(r++);
-                signRow.createCell(1).setCellValue("Tasdiqlayman: Maktab Zakovat koordinatori (imzo: ___________)");
-                for (int i = 0; i < headers.length; i++) zakSheet.autoSizeColumn(i);
+                // Also include Zakovat tournaments sheet
+                List<SchoolEvent> zakEvents = events.stream()
+                        .filter(e -> (e.getCategory() != null && e.getCategory().equalsIgnoreCase("ZAKOVAT"))
+                                || (e.getTitle() != null && e.getTitle().toLowerCase(Locale.ROOT).contains("zakovat")))
+                        .toList();
+                if (!zakEvents.isEmpty()) {
+                    Sheet evS = wb.createSheet("Zakovat turnirlari");
+                    int r = 0;
+                    Row tRow = evS.createRow(r++);
+                    tRow.createCell(0).setCellValue("O'TKAZILGAN ZAKOVAT TURNIRLARI");
+                    tRow.getCell(0).setCellStyle(titleStyle);
+                    r++;
+                    String[] eh = {"№", "Turnir nomi", "Sana", "Joylashuv", "1-o'rin", "2-o'rin", "3-o'rin", "Tavsif"};
+                    Row h = evS.createRow(r++);
+                    for (int i = 0; i < eh.length; i++) { Cell c = h.createCell(i); c.setCellValue(eh[i]); c.setCellStyle(headerStyle); }
+                    int n = 1;
+                    for (SchoolEvent ev : zakEvents) {
+                        Row row = evS.createRow(r++);
+                        row.createCell(0).setCellValue(n++);
+                        row.createCell(1).setCellValue(ev.getTitle());
+                        row.createCell(2).setCellValue(ev.getEventDate() != null ? ev.getEventDate() : "-");
+                        row.createCell(3).setCellValue(ev.getLocation() != null ? ev.getLocation() : "-");
+                        row.createCell(4).setCellValue(ev.isHasWinners() && ev.getWinnerFirst() != null ? ev.getWinnerFirst() : "-");
+                        row.createCell(5).setCellValue(ev.isHasWinners() && ev.getWinnerSecond() != null ? ev.getWinnerSecond() : "-");
+                        row.createCell(6).setCellValue(ev.isHasWinners() && ev.getWinnerThird() != null ? ev.getWinnerThird() : "-");
+                        row.createCell(7).setCellValue(ev.getDescription() != null ? ev.getDescription() : "-");
+                        for (int j = 0; j < 8; j++) row.getCell(j).setCellStyle(dataStyle);
+                    }
+                    for (int i = 0; i < eh.length; i++) evS.autoSizeColumn(i);
+                }
+
                 wb.write(out);
                 return out.toByteArray();
             }
@@ -817,7 +902,7 @@ public class ReportExportService {
             rm.setItalic(true);
             rm.addBreak();
 
-            // Summary Section
+            // Summary Section (Tailored strictly to report category!)
             XWPFParagraph pSec1 = doc.createParagraph();
             XWPFRun rs1 = pSec1.createRun();
             rs1.setText("1. UMUMIY STATISTIKA VA XULOSA");
@@ -827,12 +912,32 @@ public class ReportExportService {
 
             XWPFParagraph pSumText = doc.createParagraph();
             XWPFRun rst = pSumText.createRun();
-            rst.setText(String.format("Ushbu hisobot doirasida jami %d nafar o'quvchi tahlil qilindi. ", students.size()));
-            int totalCerts = certs.size();
-            rst.setText(String.format("Mavjud xalqaro va respublika darajasidagi sertifikatlar umumiy soni: %d ta. ", totalCerts));
-            double overallAvgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
-            double overallAvgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
-            rst.setText(String.format("O'rtacha CHSB ko'rsatkichi: %.1f ball (maks 40). O'rtacha yakuniy baho ko'rsatkichi: %.1f ball (maks 100).", overallAvgChsb, overallAvgFinal));
+            if (code.startsWith("ZAK")) {
+                List<ZakovatTeam> zTeams = filterZakovatTeamsByCode(code);
+                String leader = !zTeams.isEmpty() ? zTeams.get(0).getTeamName() + " (" + zTeams.get(0).getClassCode() + ", " + zTeams.get(0).getScore() + " ball)" : "-";
+                rst.setText(String.format("Ushbu hisobotda Zakovat intellektual ligasining jami %d ta jamoasi natijalari jamlandi. Peshqadam jamoa: %s.", zTeams.size(), leader));
+            } else if (code.startsWith("SPORT")) {
+                List<SchoolEvent> sEvents = filterSportEvents();
+                String champ = sEvents.stream().filter(e -> e.isHasWinners() && e.getWinnerFirst() != null && !e.getWinnerFirst().isBlank())
+                        .map(SchoolEvent::getWinnerFirst).findFirst().orElse("-");
+                rst.setText(String.format("Ushbu hisobotda maktabning jami %d ta sport musobaqasi va chempionati tahlil qilindi. Amaldagi chempion sinf: %s.", sEvents.size(), champ));
+            } else if (code.startsWith("CAB") || code.startsWith("VAZ")) {
+                List<SystemUser> cab = roleService != null ? roleService.getCabinetMembers() : Collections.emptyList();
+                long act = cab.stream().filter(SystemUser::isActive).count();
+                rst.setText(String.format("Maktab parlamenti va Vazirlar Mahkamasi tarkibida jami %d nafar mas'ul (shundan %d nafari faol) faoliyat yuritmoqda.", cab.size(), act));
+            } else if (code.startsWith("CERT")) {
+                rst.setText(String.format("Ushbu hisobotda jami %d ta xalqaro va respublika darajasidagi sertifikat (IELTS, SAT, CEFR, IT, Olimpiada) jamlandi.", certs.size()));
+            } else if (code.startsWith("CHSB")) {
+                double overallAvgChsb = bsbList.stream().mapToDouble(BsbChsb::getChsbScore).filter(v -> v > 0).average().orElse(0.0);
+                double overallAvgFinal = bsbList.stream().mapToDouble(BsbChsb::getFinalScore).filter(v -> v > 0).average().orElse(0.0);
+                rst.setText(String.format("Ushbu hisobotda jami %d ta baholash yozuvi tahlil qilindi. O'rtacha CHSB: %.1f (maks 40). O'rtacha yakuniy baho: %.1f (maks 100).", bsbList.size(), overallAvgChsb, overallAvgFinal));
+            } else {
+                rst.setText(String.format("Ushbu hisobot doirasida jami %d nafar o'quvchi tahlil qilindi. ", students.size()));
+                rst.setText(String.format("Mavjud sertifikatlar soni: %d ta. ", certs.size()));
+                double overallAvgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
+                double overallAvgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
+                rst.setText(String.format("O'rtacha CHSB: %.1f ball (maks 40). O'rtacha yakuniy baho: %.1f ball (maks 100).", overallAvgChsb, overallAvgFinal));
+            }
             rst.addBreak();
 
             int secNum = 2;
@@ -865,7 +970,7 @@ public class ReportExportService {
                     }
                 }
             } else if (code.startsWith("ZAK")) {
-                List<ZakovatTeam> teams = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
+                List<ZakovatTeam> teams = filterZakovatTeamsByCode(code);
                 XWPFParagraph pSec = doc.createParagraph();
                 XWPFRun rs = pSec.createRun();
                 rs.setText((secNum++) + ". ZAKOVAT INTELLEKTUAL LIGASI JAMOALARI");
@@ -876,7 +981,7 @@ public class ReportExportService {
                     hr.getCell(0).setText("O'rin");
                     hr.addNewTableCell().setText("Jamoa nomi");
                     hr.addNewTableCell().setText("Sinf");
-                    hr.addNewTableCell().setText("Sardor");
+                    hr.addNewTableCell().setText("Sardor va tarkib");
                     hr.addNewTableCell().setText("Ball");
                     hr.addNewTableCell().setText("Turlar");
                     int n = 1;
@@ -891,9 +996,7 @@ public class ReportExportService {
                     }
                 }
             } else if (code.startsWith("SPORT")) {
-                List<SchoolEvent> sportEvents = eventService.getAllEvents().stream()
-                        .filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport")) || (e.getTitle() != null && e.getTitle().toLowerCase().contains("sport")))
-                        .toList();
+                List<SchoolEvent> sportEvents = filterSportEvents();
                 XWPFParagraph pSec = doc.createParagraph();
                 XWPFRun rs = pSec.createRun();
                 rs.setText((secNum++) + ". SPORT CHEMPIONATLARI VA MUSOBAQALAR");
@@ -904,8 +1007,10 @@ public class ReportExportService {
                     hr.getCell(0).setText("№");
                     hr.addNewTableCell().setText("Musobaqa nomi");
                     hr.addNewTableCell().setText("Sana");
-                    hr.addNewTableCell().setText("G'olib sinf");
-                    hr.addNewTableCell().setText("Holati");
+                    hr.addNewTableCell().setText("1-o'rin");
+                    hr.addNewTableCell().setText("2-o'rin");
+                    hr.addNewTableCell().setText("3-o'rin");
+                    hr.addNewTableCell().setText("Natijalar");
                     int n = 1;
                     for (SchoolEvent ev : sportEvents) {
                         XWPFTableRow r = table.createRow();
@@ -913,7 +1018,9 @@ public class ReportExportService {
                         r.getCell(1).setText(ev.getTitle() != null ? ev.getTitle() : "-");
                         r.getCell(2).setText(ev.getEventDate() != null ? ev.getEventDate() : "-");
                         r.getCell(3).setText(ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank() ? ev.getWinnerFirst() : "-");
-                        r.getCell(4).setText(ev.getStatus() != null ? ev.getStatus() : "-");
+                        r.getCell(4).setText(ev.isHasWinners() && ev.getWinnerSecond() != null && !ev.getWinnerSecond().isBlank() ? ev.getWinnerSecond() : "-");
+                        r.getCell(5).setText(ev.isHasWinners() && ev.getWinnerThird() != null && !ev.getWinnerThird().isBlank() ? ev.getWinnerThird() : "-");
+                        r.getCell(6).setText(ev.getDescription() != null ? ev.getDescription() : "-");
                     }
                 }
             } else {
@@ -1343,24 +1450,68 @@ public class ReportExportService {
             List<BsbChsb> bsbList = filterAssessments(req, students);
             String code = req.getReportCode() != null ? req.getReportCode().toUpperCase().trim() : "";
 
-            // Summary Table / Cards
+            // Summary Table / Cards (Tailored strictly to report category!)
             PdfPTable sumTable = new PdfPTable(4);
             sumTable.setWidthPercentage(100);
             sumTable.setSpacingAfter(15);
 
-            PdfPCell c1 = new PdfPCell(new Phrase("Jami o'quvchilar: " + students.size(), boldFont));
-            PdfPCell c2 = new PdfPCell(new Phrase("Sertifikatlar: " + certs.size(), boldFont));
-            double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
-            double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
-            PdfPCell c3 = new PdfPCell(new Phrase(String.format("O'rtacha CHSB: %.1f", avgChsb), boldFont));
-            PdfPCell c4 = new PdfPCell(new Phrase(String.format("Yakuniy ball: %.1f", avgFinal), boldFont));
+            String k1, k2, k3, k4;
+            if (code.startsWith("ZAK")) {
+                List<ZakovatTeam> zTeams = filterZakovatTeamsByCode(code);
+                String leader = !zTeams.isEmpty() ? zTeams.get(0).getTeamName() : "-";
+                double maxSc = zTeams.stream().mapToDouble(ZakovatTeam::getScore).max().orElse(0.0);
+                int maxRnd = zTeams.stream().mapToInt(ZakovatTeam::getRoundsPlayed).max().orElse(0);
+                k1 = "Jamoalar soni: " + zTeams.size();
+                k2 = "Peshqadam: " + leader;
+                k3 = "Eng yuqori ball: " + maxSc;
+                k4 = "Turlar soni: " + maxRnd;
+            } else if (code.startsWith("SPORT")) {
+                List<SchoolEvent> sEvents = filterSportEvents();
+                String champ = sEvents.stream().filter(e -> e.isHasWinners() && e.getWinnerFirst() != null && !e.getWinnerFirst().isBlank())
+                        .map(SchoolEvent::getWinnerFirst).findFirst().orElse("-");
+                long doneCnt = sEvents.stream().filter(e -> "OTKAZILGAN".equalsIgnoreCase(e.getStatus())).count();
+                k1 = "Musobaqalar: " + sEvents.size();
+                k2 = "Yakunlangan: " + doneCnt;
+                k3 = "Chempion sinf: " + champ;
+                k4 = "Yo'nalish: Sport Full";
+            } else if (code.startsWith("CAB") || code.startsWith("VAZ")) {
+                List<SystemUser> cab = roleService != null ? roleService.getCabinetMembers() : Collections.emptyList();
+                long act = cab.stream().filter(SystemUser::isActive).count();
+                k1 = "Vazirlar soni: " + cab.size();
+                k2 = "Faol a'zolar: " + act;
+                k3 = "Sinflar: " + classService.getAllClasses().size();
+                k4 = "Organ: Parlament";
+            } else if (code.startsWith("CERT")) {
+                long ielts = certs.stream().filter(c -> "IELTS".equalsIgnoreCase(c.getCategory())).count();
+                long sat = certs.stream().filter(c -> "SAT".equalsIgnoreCase(c.getCategory())).count();
+                long cefr = certs.stream().filter(c -> "CEFR".equalsIgnoreCase(c.getCategory())).count();
+                k1 = "Jami sertifikat: " + certs.size();
+                k2 = "IELTS: " + ielts;
+                k3 = "SAT: " + sat;
+                k4 = "CEFR / Milliy: " + cefr;
+            } else if (code.startsWith("CHSB")) {
+                double avgChsb = bsbList.stream().mapToDouble(BsbChsb::getChsbScore).filter(v -> v > 0).average().orElse(0.0);
+                double avgFinal = bsbList.stream().mapToDouble(BsbChsb::getFinalScore).filter(v -> v > 0).average().orElse(0.0);
+                long honors = bsbList.stream().filter(b -> b.getFinalScore() >= 86).count();
+                k1 = "Baholar soni: " + bsbList.size();
+                k2 = String.format("O'rtacha CHSB: %.1f", avgChsb);
+                k3 = String.format("Yakuniy ball: %.1f", avgFinal);
+                k4 = "A'lochilar (86+): " + honors;
+            } else {
+                double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
+                double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
+                k1 = "Jami o'quvchilar: " + students.size();
+                k2 = "Sertifikatlar: " + certs.size();
+                k3 = String.format("O'rtacha CHSB: %.1f", avgChsb);
+                k4 = String.format("Yakuniy ball: %.1f", avgFinal);
+            }
 
-            c1.setPadding(8); c2.setPadding(8); c3.setPadding(8); c4.setPadding(8);
-            c1.setBackgroundColor(new Color(245, 245, 247));
-            c2.setBackgroundColor(new Color(245, 245, 247));
-            c3.setBackgroundColor(new Color(245, 245, 247));
-            c4.setBackgroundColor(new Color(245, 245, 247));
-            sumTable.addCell(c1); sumTable.addCell(c2); sumTable.addCell(c3); sumTable.addCell(c4);
+            for (String txt : new String[]{k1, k2, k3, k4}) {
+                PdfPCell c = new PdfPCell(new Phrase(txt, boldFont));
+                c.setPadding(8);
+                c.setBackgroundColor(new Color(245, 245, 247));
+                sumTable.addCell(c);
+            }
             document.add(sumTable);
 
             if (code.startsWith("CAB") || code.startsWith("VAZ")) {
@@ -1385,10 +1536,10 @@ public class ReportExportService {
                 }
                 document.add(table);
             } else if (code.startsWith("ZAK")) {
-                List<ZakovatTeam> teams = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
-                PdfPTable table = new PdfPTable(new float[]{1f, 3.5f, 2f, 3f, 1.5f, 1.5f});
+                List<ZakovatTeam> teams = filterZakovatTeamsByCode(code);
+                PdfPTable table = new PdfPTable(new float[]{1f, 3.5f, 1.8f, 4f, 1.3f, 1.3f});
                 table.setWidthPercentage(100);
-                for (String h : new String[]{"O'rin", "Jamoa nomi", "Sinf", "Sardor", "Ball", "Turlar"}) {
+                for (String h : new String[]{"O'rin", "Jamoa nomi", "Sinf", "Sardor va tarkib", "Ball", "Tur"}) {
                     PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
                     cell.setBackgroundColor(new Color(0, 113, 227));
                     cell.setPadding(5);
@@ -1406,12 +1557,10 @@ public class ReportExportService {
                 }
                 document.add(table);
             } else if (code.startsWith("SPORT")) {
-                List<SchoolEvent> sportEvents = eventService.getAllEvents().stream()
-                        .filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport")) || (e.getTitle() != null && e.getTitle().toLowerCase().contains("sport")))
-                        .toList();
-                PdfPTable table = new PdfPTable(new float[]{1f, 4f, 2f, 2.5f, 2f});
+                List<SchoolEvent> sportEvents = filterSportEvents();
+                PdfPTable table = new PdfPTable(new float[]{0.8f, 3.5f, 1.8f, 1.4f, 1.4f, 1.4f, 4f});
                 table.setWidthPercentage(100);
-                for (String h : new String[]{"№", "Musobaqa nomi", "Sana", "G'olib sinf", "Holati"}) {
+                for (String h : new String[]{"№", "Musobaqa", "Sana", "1-o'rin", "2-o'rin", "3-o'rin", "Natijalar"}) {
                     PdfPCell cell = new PdfPCell(new Phrase(h, headerFont));
                     cell.setBackgroundColor(new Color(0, 113, 227));
                     cell.setPadding(5);
@@ -1424,7 +1573,9 @@ public class ReportExportService {
                     table.addCell(new Phrase(ev.getTitle() != null ? ev.getTitle() : "-", normalFont));
                     table.addCell(new Phrase(ev.getEventDate() != null ? ev.getEventDate() : "-", normalFont));
                     table.addCell(new Phrase(ev.isHasWinners() && ev.getWinnerFirst() != null && !ev.getWinnerFirst().isBlank() ? ev.getWinnerFirst() : "-", normalFont));
-                    table.addCell(new Phrase(ev.getStatus() != null ? ev.getStatus() : "-", normalFont));
+                    table.addCell(new Phrase(ev.isHasWinners() && ev.getWinnerSecond() != null && !ev.getWinnerSecond().isBlank() ? ev.getWinnerSecond() : "-", normalFont));
+                    table.addCell(new Phrase(ev.isHasWinners() && ev.getWinnerThird() != null && !ev.getWinnerThird().isBlank() ? ev.getWinnerThird() : "-", normalFont));
+                    table.addCell(new Phrase(ev.getDescription() != null ? ev.getDescription() : "-", normalFont));
                 }
                 document.add(table);
             } else {
@@ -1752,9 +1903,14 @@ public class ReportExportService {
                     printer.printRecord(m.getId(), m.getRoleDisplayName(), m.getFullName(), m.getClassCode(), m.getPhone(), m.getTelegramContact(), m.isActive() ? "Faol" : "Nofaol");
                 }
             } else if (code.startsWith("ZAK")) {
-                printer.printRecord("Orin", "Jamoa_Nomi", "Sinf", "Sardor", "Ball", "Turlar");
-                for (ZakovatTeam t : (zakovatService != null ? zakovatService.getAllTeams() : Collections.<ZakovatTeam>emptyList())) {
+                printer.printRecord("Orin", "Jamoa_Nomi", "Sinf", "Sardor_va_Tarkib", "Ball", "Turlar");
+                for (ZakovatTeam t : filterZakovatTeamsByCode(code)) {
                     printer.printRecord(t.getRankPosition(), t.getTeamName(), t.getClassCode(), t.getCaptainName(), t.getScore(), t.getRoundsPlayed());
+                }
+            } else if (code.startsWith("SPORT")) {
+                printer.printRecord("ID", "Musobaqa_Nomi", "Sana", "Joylashuv", "1_Orin", "2_Orin", "3_Orin", "Holati", "Tavsif");
+                for (SchoolEvent ev : filterSportEvents()) {
+                    printer.printRecord(ev.getId(), ev.getTitle(), ev.getEventDate(), ev.getLocation(), ev.getWinnerFirst(), ev.getWinnerSecond(), ev.getWinnerThird(), ev.getStatus(), ev.getDescription());
                 }
             } else if (code.startsWith("CERT") || (req.isIncCertificates() && !req.isIncStudentList())) {
                 printer.printRecord("ID", "Oquvchi", "Sinf", "Yonalish", "Sertifikat", "Ball", "Tashkilot", "Sana");
@@ -1924,7 +2080,23 @@ public class ReportExportService {
             return objectMapper.writeValueAsBytes(data);
         }
         if (code.startsWith("ZAK")) {
-            data.put("zakovatTeams", zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList());
+            data.put("zakovatTeams", filterZakovatTeamsByCode(code));
+            return objectMapper.writeValueAsBytes(data);
+        }
+        if (code.startsWith("SPORT")) {
+            data.put("sportEvents", filterSportEvents());
+            return objectMapper.writeValueAsBytes(data);
+        }
+        if (code.startsWith("CERT")) {
+            List<Certificate> certList = filterCertificates(req, students);
+            data.put("certificatesCount", certList.size());
+            data.put("certificates", certList);
+            return objectMapper.writeValueAsBytes(data);
+        }
+        if (code.startsWith("CHSB")) {
+            List<BsbChsb> bList = filterAssessments(req, students);
+            data.put("assessmentsCount", bList.size());
+            data.put("assessments", bList);
             return objectMapper.writeValueAsBytes(data);
         }
 
@@ -1933,13 +2105,13 @@ public class ReportExportService {
             data.put("students", students);
         }
 
-        if (req.isIncCertificates() || code.startsWith("CERT")) {
+        if (req.isIncCertificates()) {
             data.put("certificates", filterCertificates(req, students));
         }
-        if (req.isIncBsb() || req.isIncChsb() || code.startsWith("CHSB")) {
+        if (req.isIncBsb() || req.isIncChsb()) {
             data.put("assessments", filterAssessments(req, students));
         }
-        if (req.isIncEvents() || code.startsWith("SPORT")) {
+        if (req.isIncEvents()) {
             data.put("events", eventService.getAllEvents());
         }
 
