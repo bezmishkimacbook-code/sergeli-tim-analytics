@@ -269,17 +269,17 @@ async function fetchAllData() {
       fetch('/api/reports/catalog').then(r => r.json()).catch(() => [])
     ]);
 
-    state.classes = clsRes || [];
-    state.students = stRes || [];
-    state.certificates = certRes || [];
-    state.bsbList = bsbRes || [];
-    state.events = evRes || [];
-    state.summary = sumRes || {};
-    state.roles = rolesRes || [];
-    state.currentRole = curRoleRes || (rolesRes && rolesRes[0]) || null;
-    state.systemUsers = usersRes || [];
-    state.cabinet = cabRes || [];
-    state.reportCatalog = catRes || [];
+    state.classes = Array.isArray(clsRes) ? clsRes : [];
+    state.students = Array.isArray(stRes) ? stRes : [];
+    state.certificates = Array.isArray(certRes) ? certRes : [];
+    state.bsbList = Array.isArray(bsbRes) ? bsbRes : [];
+    state.events = Array.isArray(evRes) ? evRes : [];
+    state.summary = (sumRes && !sumRes.error) ? sumRes : {};
+    state.roles = Array.isArray(rolesRes) ? rolesRes : [];
+    state.currentRole = (curRoleRes && !curRoleRes.error) ? curRoleRes : (state.roles[0] || null);
+    state.systemUsers = Array.isArray(usersRes) ? usersRes : [];
+    state.cabinet = Array.isArray(cabRes) ? cabRes : [];
+    state.reportCatalog = Array.isArray(catRes) ? catRes : [];
 
     updateKpis();
     renderCharts();
@@ -423,8 +423,10 @@ function renderCharts() {
 
       grades.forEach(g => {
         const sts = state.students.filter(s => s.classCode && s.classCode.startsWith(g + '-'));
-        const chsb = sts.length ? sts.reduce((acc, s) => acc + (s.avgChsb || 0), 0) / sts.length : 0;
-        const fn = sts.length ? sts.reduce((acc, s) => acc + (s.avgFinal || s.avgBsb || 0), 0) / sts.length : 0;
+        const chsbSts = sts.filter(s => (s.avgChsb || 0) > 0);
+        const fnSts = sts.filter(s => (s.avgFinal || s.avgBsb || 0) > 0);
+        const chsb = chsbSts.length ? chsbSts.reduce((acc, s) => acc + (s.avgChsb || 0), 0) / chsbSts.length : 0;
+        const fn = fnSts.length ? fnSts.reduce((acc, s) => acc + (s.avgFinal || s.avgBsb || 0), 0) / fnSts.length : 0;
         chsbAvgs.push(Math.round(chsb * 10) / 10);
         finalAvgs.push(Math.round(fn * 10) / 10);
       });
@@ -759,19 +761,23 @@ function renderEventsTable() {
     return;
   }
 
-  tbody.innerHTML = state.events.map(ev => `
+  tbody.innerHTML = state.events.map(ev => {
+    const statusClass = ev.status === 'OTKAZILGAN' ? 'tag-green' : (ev.status === 'BEKOR_QILINGAN' ? 'tag-red' : 'tag-orange');
+    const statusText = ev.status === 'OTKAZILGAN' ? 'O\'tkazilgan' : (ev.status === 'BEKOR_QILINGAN' ? 'Bekor qilingan' : 'Rejalashtirilgan');
+    const classCount = ev.participatingClasses ? ev.participatingClasses.split(',').filter(x => x.trim()).length : 0;
+    const winnerBadge = (ev.hasWinners && ev.winnerFirst) ? `<div style="font-size:11px; color:var(--orange); margin-top:2px;">🏆 G'olib: <b>${escapeHtml(ev.winnerFirst)}</b></div>` : '';
+    return `
     <tr>
       <td>${ev.id}</td>
-      <td><b>${escapeHtml(ev.title)}</b></td>
+      <td><b>${escapeHtml(ev.title)}</b>${winnerBadge}</td>
       <td><span class="tag tag-purple">${escapeHtml(ev.category)}</span></td>
       <td>${escapeHtml(ev.eventDate)}</td>
       <td>${escapeHtml(ev.location || '')}</td>
+      <td><span class="tag ${statusClass}">${statusText}</span></td>
       <td>
-        <span class="tag ${ev.status === 'OTKAZILGAN' ? 'tag-green' : 'tag-orange'}">
-          ${ev.status === 'OTKAZILGAN' ? 'O\'tkazilgan' : 'Rejalashtirilgan'}
-        </span>
+        <div><b>${classCount}</b> sinf</div>
+        <div style="font-size:11px; color:var(--muted);">Parlament: ${ev.participantCount || 0}</div>
       </td>
-      <td><b>${ev.participantCount}</b> nafar</td>
       <td>
         <div style="display:flex; gap:6px;">
           <button class="btn small primary" onclick="openEventModalForEdit(${ev.id})">Davomat / Tahrir</button>
@@ -780,7 +786,8 @@ function renderEventsTable() {
         </div>
       </td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 }
 
 // ================= LEADERBOARD =================
@@ -812,13 +819,28 @@ function renderLeaderboard() {
   `).join('');
   }
 
-  // Top classes
+  // Top classes (factoring in certificates, event participation, wins, and academic score)
   const classScores = state.classes.map(c => {
     const sts = state.students.filter(s => s.classId === c.id);
-    const certs = sts.reduce((acc, s) => acc + s.certCount, 0);
-    const avgFinal = sts.length ? sts.reduce((acc, s) => acc + (s.avgFinal || s.avgBsb || 0), 0) / sts.length : 0;
-    return { ...c, certs, avgFinal: Math.round(avgFinal * 10) / 10 };
-  }).sort((a, b) => b.certs - a.certs || b.avgFinal - a.avgFinal);
+    const certs = sts.reduce((acc, s) => acc + (s.certCount || 0), 0);
+    const graded = sts.filter(s => (s.avgFinal || s.avgBsb || 0) > 0);
+    const avgFinal = graded.length ? graded.reduce((acc, s) => acc + (s.avgFinal || s.avgBsb || 0), 0) / graded.length : 0;
+
+    const codeUpper = (c.code || '').toUpperCase();
+    const legUpper = (c.legacyCode || '').toUpperCase();
+    let evCount = 0;
+    let winCount = 0;
+    (state.events || []).forEach(ev => {
+      const pList = (ev.participatingClasses || '').split(',').map(x => x.trim().toUpperCase()).filter(Boolean);
+      if (pList.includes(codeUpper) || pList.includes(legUpper)) evCount++;
+      if (ev.hasWinners) {
+        const w1 = (ev.winnerFirst || '').trim().toUpperCase();
+        if (w1 && (w1 === codeUpper || w1 === legUpper)) winCount++;
+      }
+    });
+
+    return { ...c, certs, evCount, winCount, avgFinal: Math.round(avgFinal * 10) / 10 };
+  }).sort((a, b) => (b.certs + b.evCount * 2 + b.winCount * 3) - (a.certs + a.evCount * 2 + a.winCount * 3) || b.certs - a.certs || b.avgFinal - a.avgFinal);
 
   clsBody.innerHTML = classScores.map((c, idx) => `
     <tr>
@@ -826,6 +848,10 @@ function renderLeaderboard() {
       <td><span class="tag tag-blue">${escapeHtml(c.code)}</span></td>
       <td><b>${escapeHtml(c.legacyCode)}</b></td>
       <td><span class="tag tag-green">${c.certs} ta</span></td>
+      <td>
+        <span class="tag tag-purple">${c.evCount} tadbir</span>
+        ${c.winCount > 0 ? `<span class="tag tag-orange" style="margin-left:4px;">🏆 ${c.winCount}</span>` : ''}
+      </td>
       <td><b>${(c.avgFinal || 0).toFixed(1)} ball</b></td>
     </tr>
   `).join('');
@@ -1080,12 +1106,14 @@ async function executeReportDownload() {
     const match = disposition.match(/filename="?([^";]+)"?/);
     if (match && match[1]) filename = match[1];
 
+    const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.href = window.URL.createObjectURL(blob);
+    link.href = url;
     link.download = filename;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    window.URL.revokeObjectURL(url);
 
     closeModal('reportModal');
     showToast(`✅ Hisobot muvaffaqiyatli saqlandi: ${filename}`);
@@ -1343,7 +1371,7 @@ function openBsbModalForEdit(bsbId) {
     document.getElementById('bsbQuarterSelect').value = String(b.quarter);
   }
   document.getElementById('chsbScoreInput').value = b.chsbScore != null ? b.chsbScore : '';
-  document.getElementById('finalScoreInput').value = (b.finalScore != null ? b.finalScore : b.totalScore) || '';
+  document.getElementById('finalScoreInput').value = (b.finalScore != null ? b.finalScore : b.totalScore) ?? '';
   document.getElementById('bsbDateInput').value = b.recordedDate || new Date().toISOString().split('T')[0];
 
   openModal('bsbModal');
@@ -1514,43 +1542,58 @@ async function loadEventParticipants(eventId) {
       return;
     }
 
-    tbody.innerHTML = list.map(p => `
+    tbody.innerHTML = list.map(p => {
+      const isMin = p.isMinister || p.minister;
+      return `
       <tr>
         <td>
-          <b>${escapeHtml(p.studentName || p.fullName || '')}</b>
-          ${p.isMinister ? '<span class="tag tag-purple" style="font-size:10px; margin-left:6px;">Parlament</span>' : ''}
+          <b>${escapeHtml(p.studentName || p.fullName || '-')}</b>
+          ${isMin ? '<span class="tag tag-purple" style="font-size:10px; margin-left:6px;">Parlament</span>' : ''}
         </td>
         <td><span class="tag tag-blue">${escapeHtml(p.classCode || '-')}</span></td>
         <td>
-          <select class="filter-select" style="padding:4px 8px; font-size:12px;" onchange="updateParticipantAttendance(${eventId}, ${p.id}, this.value, '${escapeHtml(p.roleOrResult || '')}')">
+          <select id="epAtt_${p.id}" class="filter-select" style="padding:4px 8px; font-size:12px;" onchange="updateParticipantRow(${eventId}, ${p.id})">
             <option value="QATNASHDI" ${p.attendance === 'QATNASHDI' ? 'selected' : ''}>Qatnashdi</option>
             <option value="KELMADI" ${p.attendance === 'KELMADI' ? 'selected' : ''}>Kelmadi</option>
             <option value="SABABLI" ${p.attendance === 'SABABLI' ? 'selected' : ''}>Sababli</option>
           </select>
         </td>
         <td>
-          <input type="text" class="form-control" style="padding:4px 8px; font-size:12px;" value="${escapeHtml(p.roleOrResult || '')}" onblur="updateParticipantAttendance(${eventId}, ${p.id}, '${p.attendance}', this.value)" placeholder="Tashkilotchi / Boshlovchi...">
+          <input id="epRole_${p.id}" type="text" class="form-control" style="padding:4px 8px; font-size:12px;" value="${escapeHtml(p.roleOrResult || '')}" onblur="updateParticipantRow(${eventId}, ${p.id})" placeholder="Tashkilotchi / Boshlovchi...">
         </td>
         <td>
           <button class="btn small danger" onclick="deleteParticipant(${eventId}, ${p.id})">O'chirish</button>
         </td>
       </tr>
-    `).join('');
+    `;
+    }).join('');
   } catch (err) {
     console.error(err);
   }
 }
 
+async function updateParticipantRow(eventId, partId) {
+  const attEl = document.getElementById(`epAtt_${partId}`);
+  const roleEl = document.getElementById(`epRole_${partId}`);
+  const attendance = attEl ? attEl.value : 'QATNASHDI';
+  const roleOrResult = roleEl ? roleEl.value.trim() : '';
+  return updateParticipantAttendance(eventId, partId, attendance, roleOrResult);
+}
+
 async function updateParticipantAttendance(eventId, partId, attendance, roleOrResult) {
   try {
-    await fetch(`/api/events/${eventId}/participants`, {
+    const res = await fetch(`/api/events/${eventId}/participants`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: partId, attendance, roleOrResult })
     });
-    showToast('Davomat yangilandi');
+    if (res.ok) {
+      showToast('✅ Davomat yangilandi');
+    } else {
+      showToast('⚠️ Davomatni yangilashda xatolik');
+    }
   } catch (err) {
-    showToast('Xatolik');
+    showToast('⚠️ Tarmoq xatosi');
   }
 }
 
@@ -1565,19 +1608,24 @@ async function addMinisterParticipant() {
   if (!mem) return;
 
   try {
-    await fetch(`/api/events/${eventId}/participants`, {
+    const res = await fetch(`/api/events/${eventId}/participants`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        fullName: mem.fullName,
+        studentName: mem.fullName,
         classCode: mem.classCode || 'Parlament',
         attendance: 'QATNASHDI',
         roleOrResult: mem.roleDisplayName || 'Tashkilotchi',
         isMinister: true
       })
     });
-    loadEventParticipants(eventId);
-    showToast('✅ Parlament a\'zosi qo\'shildi');
+    if (res.ok) {
+      loadEventParticipants(eventId);
+      fetchAllData();
+      showToast('✅ Parlament a\'zosi qo\'shildi');
+    } else {
+      showToast('⚠️ Qo\'shishda xatolik yuz berdi');
+    }
   } catch (err) {
     showToast('⚠️ Xatolik');
   }
@@ -1594,7 +1642,7 @@ async function addAllMinistersToEvent() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          fullName: mem.fullName,
+          studentName: mem.fullName,
           classCode: mem.classCode || 'Parlament',
           attendance: 'QATNASHDI',
           roleOrResult: mem.roleDisplayName || 'Tashkilotchi',
@@ -1603,6 +1651,7 @@ async function addAllMinistersToEvent() {
       });
     }
     loadEventParticipants(eventId);
+    fetchAllData();
     showToast('✅ Barcha vazirlar davomatga qo\'shildi');
   } catch (err) {
     showToast('⚠️ Xatolik');
@@ -1923,7 +1972,7 @@ function renderSystemUsersTable() {
       <td>${u.classCode ? `<b>${escapeHtml(u.classCode)}</b>` : '<span style="color:var(--muted);">Butun maktab</span>'}</td>
       <td>${u.phone ? `<a href="tel:${escapeHtml(u.phone)}" style="color:var(--text); text-decoration:none;"><b>${escapeHtml(u.phone)}</b></a>` : '<span style="color:var(--muted);">-</span>'}</td>
       <td>${escapeHtml(u.telegramContact || '-')}</td>
-      <td><span class="tag tag-green">${u.active ? 'Faol' : 'Nofaol'}</span></td>
+      <td><span class="tag ${u.active ? 'tag-green' : 'tag-red'}">${u.active ? 'Faol' : 'Nofaol'}</span></td>
       <td>
         ${canManage ? `
           <div style="display:flex; gap:6px;">
@@ -2059,9 +2108,11 @@ function getCabinetBadgeClass(roleName) {
 }
 
 function getMinistryCatalogCategory(roleName) {
-  if (roleName === 'VAZIR_TALIM') return 'TALIM';
+  if (roleName === 'VAZIR_TALIM') return 'CHSB';
   if (roleName === 'VAZIR_IT' || roleName === 'ANALITIK') return 'SERTIFIKAT';
-  if (roleName === 'VAZIR_SPORT' || roleName === 'VAZIR_ICHKI_TASHQI') return 'TADBIR';
+  if (roleName === 'VAZIR_SPORT') return 'SPORT';
+  if (roleName === 'VAZIR_INNOVATSIYA') return 'ZAKOVAT';
+  if (roleName === 'VAZIR_ICHKI_TASHQI' || roleName === 'VAZIR_EKOLOGIYA' || roleName === 'VAZIR_QIZLAR') return 'TADBIR';
   if (roleName === 'PREZIDENT' || roleName === 'BOSH_VAZIR' || roleName === 'MASLAXATCHI_STRATEGIYA') return 'VAZIRLIK';
   return 'ALL';
 }
@@ -2071,7 +2122,7 @@ function renderCabinetGrid() {
   if (!grid || !state.cabinet) return;
 
   if (state.cabinet.length === 0) {
-    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:var(--muted);">Prezidentlik tarkibi ma\'lumotlari yuklanmoqda...</div>';
+    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:30px; color:var(--muted);">Prezidentlik tarkibi bo\'sh. Yuqoridagi tugma orqali vazir qo\'shing.</div>';
     return;
   }
 
@@ -2081,13 +2132,14 @@ function renderCabinetGrid() {
     const tgLink = mem.telegramContact && mem.telegramContact.startsWith('@') 
       ? `https://t.me/${mem.telegramContact.substring(1)}` 
       : null;
+    const isActive = mem.active !== false;
 
     return `
       <div class="cabinet-card">
         <div>
           <div class="cabinet-card-head">
             <span class="minister-title-badge ${badgeClass}">${escapeHtml(mem.roleDisplayName || mem.roleName)}</span>
-            <span class="tag tag-green" style="font-size:11px;">Faol</span>
+            <span class="tag ${isActive ? 'tag-green' : 'tag-red'}" style="font-size:11px;">${isActive ? 'Faol' : 'Nofaol'}</span>
           </div>
 
           <h3 class="minister-name">${escapeHtml(mem.fullName)}</h3>
@@ -2116,7 +2168,8 @@ function renderCabinetGrid() {
           <button class="btn small primary" style="flex:1;" onclick="openMinistryReports('${cat}')">
             Tahliliy hisobotlar
           </button>
-          <button class="btn small" onclick="openEditCabinetModal(${mem.id})">✏️ Tahrirlash</button>
+          <button class="btn small" onclick="openEditCabinetModal(${mem.id})">✏️ Tahrir</button>
+          ${mem.id !== 1 ? `<button class="btn small danger" onclick="deleteCabinetMember(${mem.id})">🗑</button>` : ''}
           ${tgLink ? `<a class="btn small" href="${tgLink}" target="_blank" style="text-decoration:none;">Bog'lanish</a>` : ''}
         </div>
       </div>
@@ -2482,18 +2535,10 @@ function renderAdminUsersTable() {
     return;
   }
 
-  const roleMap = {
-    1: 'Bosh analitik (Admin)',
-    2: 'Bosh vazir',
-    3: 'Ta\'lim va ilm-fan vaziri',
-    4: 'IT va raqamli texnologiyalar vaziri',
-    5: 'Sport vaziri',
-    6: 'Sinf sardori'
-  };
-
   tbody.innerHTML = filtered.map((u, idx) => {
     const isMaster = u.id === 1;
-    const roleTitle = roleMap[u.roleId] || u.roleName || `Rol #${u.roleId}`;
+    const matchedRole = (state.roles || []).find(r => r.id === u.roleId);
+    const roleTitle = u.roleDisplayName || (matchedRole ? matchedRole.displayName : null) || u.roleName || `Rol #${u.roleId}`;
     const statusBadge = u.active
       ? '<span class="badge" style="background:rgba(34,197,94,0.15); color:#22c55e; border:1px solid rgba(34,197,94,0.3);">Faol</span>'
       : '<span class="badge" style="background:rgba(239,68,68,0.15); color:#ef4444; border:1px solid rgba(239,68,68,0.3);">Bloklangan</span>';
@@ -2535,6 +2580,12 @@ function filterAdminUsers() {
 
 function openCreateUserModal() {
   document.getElementById('adminCreateUserForm').reset();
+  const roleSel = document.getElementById('adminNewRoleId');
+  if (roleSel && state.roles && state.roles.length > 0) {
+    roleSel.innerHTML = state.roles.map(r => `<option value="${r.id}">${escapeHtml(r.displayName)}</option>`).join('');
+    const sardor = state.roles.find(r => r.name === 'SARDOR');
+    if (sardor) roleSel.value = String(sardor.id);
+  }
   openModal('adminCreateUserModal');
 }
 
@@ -2672,25 +2723,40 @@ async function submitMasterPassword(e) {
 }
 
 // ================= CABINET & MINISTERS MANAGEMENT =================
+function populateCabinetRoleSelect(selectedRoleId = null) {
+  const sel = document.getElementById('editCabinetRoleId');
+  if (!sel) return;
+  const cabinetRoleNames = [
+    'PREZIDENT', 'BOSH_VAZIR', 'VAZIR_TALIM', 'VAZIR_IT', 'VAZIR_SPORT',
+    'VAZIR_EKOLOGIYA', 'VAZIR_ICHKI_TASHQI', 'VAZIR_QIZLAR', 'MASLAXATCHI_STRATEGIYA', 'VAZIR_INNOVATSIYA'
+  ];
+  const cabRoles = (state.roles || []).filter(r => cabinetRoleNames.includes(r.name));
+  const optionsList = cabRoles.length > 0 ? cabRoles : (state.roles || []);
+  sel.innerHTML = optionsList.map(r => `<option value="${r.id}">${escapeHtml(r.displayName)}</option>`).join('');
+  if (selectedRoleId) {
+    sel.value = String(selectedRoleId);
+  }
+}
+
 function openEditCabinetModal(id) {
   const mem = (state.cabinet || []).find(m => m.id === id);
   if (!mem) return;
   document.getElementById('cabinetEditModalTitle').textContent = 'Vazir / Parlament a\'zosini tahrirlash';
   document.getElementById('editCabinetId').value = mem.id || '';
   document.getElementById('editCabinetFullName').value = mem.fullName || '';
-  document.getElementById('editCabinetRoleDisplayName').value = mem.roleDisplayName || mem.roleName || '';
-  document.getElementById('editCabinetPhone').value = mem.phone || '';
-  document.getElementById('editCabinetTelegram').value = mem.telegramContact || '';
+  populateCabinetRoleSelect(mem.roleId || null);
+  document.getElementById('editCabinetPhone').value = mem.phone === '-' ? '' : (mem.phone || '');
+  document.getElementById('editCabinetTelegram').value = mem.telegramContact === '-' ? '' : (mem.telegramContact || '');
   document.getElementById('editCabinetClassCode').value = mem.classCode || '';
   document.getElementById('editCabinetActive').value = mem.active !== false ? 'true' : 'false';
   openModal('cabinetEditModal');
 }
 
 function openAddMinisterModal() {
-  document.getElementById('cabinetEditModalTitle').textContent = 'Yangi Vazir / Kengash a\'zosi qo\'shish';
+  document.getElementById('cabinetEditModalTitle').textContent = 'Yangi Vazir / Parlament a\'zosi qo\'shish';
   document.getElementById('editCabinetId').value = '';
   document.getElementById('editCabinetFullName').value = '';
-  document.getElementById('editCabinetRoleDisplayName').value = '';
+  populateCabinetRoleSelect(null);
   document.getElementById('editCabinetPhone').value = '';
   document.getElementById('editCabinetTelegram').value = '';
   document.getElementById('editCabinetClassCode').value = '';
@@ -2702,7 +2768,8 @@ async function saveCabinetMember(e) {
   if (e) e.preventDefault();
   const id = document.getElementById('editCabinetId').value;
   const fullName = document.getElementById('editCabinetFullName').value.trim();
-  const roleDisplayName = document.getElementById('editCabinetRoleDisplayName').value.trim();
+  const roleIdEl = document.getElementById('editCabinetRoleId');
+  const roleId = roleIdEl && roleIdEl.value ? Number(roleIdEl.value) : null;
   const phone = document.getElementById('editCabinetPhone').value.trim();
   const telegramContact = document.getElementById('editCabinetTelegram').value.trim();
   const classCode = document.getElementById('editCabinetClassCode').value.trim();
@@ -2716,7 +2783,7 @@ async function saveCabinetMember(e) {
   const payload = {
     id: id ? Number(id) : null,
     fullName,
-    roleDisplayName,
+    roleId,
     phone,
     telegramContact,
     classCode,
@@ -2729,14 +2796,29 @@ async function saveCabinetMember(e) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
     });
+    const data = await res.json().catch(() => ({}));
     if (res.ok) {
       closeModal('cabinetEditModal');
-      showToast('✅ Parlament tarkibi yangilandi!');
-      const cabRes = await fetch('/api/council/cabinet').then(r => r.json());
-      state.cabinet = cabRes || [];
-      renderCabinetGrid();
+      showToast(id ? '✅ Parlament a\'zosi yangilandi!' : '✅ Yangi Vazir / Parlament a\'zosi qo\'shildi!');
+      fetchAllData();
     } else {
-      showToast('⚠️ Saqlashda xatolik yuz berdi');
+      showToast('⚠️ ' + (data.error || 'Saqlashda xatolik yuz berdi'));
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
+async function deleteCabinetMember(id) {
+  if (!confirm('Haqiqatan ham ushbu parlament a\'zosini o\'chirmoqchimisiz?')) return;
+  try {
+    const res = await fetch(`/api/council/cabinet/member/${id}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast('✅ Parlament a\'zosi o\'chirildi');
+      fetchAllData();
+    } else {
+      showToast('⚠️ ' + (data.error || 'O\'chirishda xatolik'));
     }
   } catch (err) {
     showToast('⚠️ Tarmoq xatosi');

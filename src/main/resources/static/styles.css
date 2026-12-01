@@ -21,6 +21,13 @@
   --shadow: 0 2px 10px rgba(0, 0, 0, 0.04), 0 12px 30px rgba(0, 0, 0, 0.06);
   --r: 18px;
   --r-sm: 10px;
+  /* Variable aliases used across modals and admin panels */
+  --text: var(--ink);
+  --text-muted: var(--muted);
+  --primary: var(--accent);
+  --border: var(--line);
+  --bg-card: var(--surface);
+  --radius-sm: var(--r-sm);
   --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   color-scheme: light;
 }
@@ -409,6 +416,8 @@ tr:hover td {
 .tag-green { background: rgba(52, 199, 89, 0.12); color: var(--green); }
 .tag-orange { background: rgba(255, 149, 0, 0.12); color: var(--orange); }
 .tag-purple { background: rgba(175, 82, 222, 0.12); color: var(--purple); }
+.tag-red { background: rgba(255, 59, 48, 0.14); color: var(--red); }
+.kpi-val { font-size: 32px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; color: var(--ink); }
 .tag-gray { background: var(--fill); color: var(--muted); }
 
 /* AVATAR */

@@ -15,6 +15,7 @@ public class ReportCatalogService {
     private final EventService eventService;
     private final ClassService classService;
     private final RoleService roleService;
+    private final ZakovatService zakovatService;
 
     private final List<Map<String, Object>> catalog = new ArrayList<>();
 
@@ -23,13 +24,15 @@ public class ReportCatalogService {
                                 BsbChsbService bsbChsbService,
                                 EventService eventService,
                                 ClassService classService,
-                                RoleService roleService) {
+                                RoleService roleService,
+                                ZakovatService zakovatService) {
         this.studentService = studentService;
         this.certificateService = certificateService;
         this.bsbChsbService = bsbChsbService;
         this.eventService = eventService;
         this.classService = classService;
         this.roleService = roleService;
+        this.zakovatService = zakovatService;
         initCatalog();
     }
 
@@ -154,7 +157,20 @@ public class ReportCatalogService {
         addReport("ZAK-03", "Zakovat intellektual o'yinlari: Savollar statistikasi va eng yaxshi bilimdonlar",
                 "ZAKOVAT", "Zakovat Ligalari (5-7 | 8-11)", "Fan va innovatsiyalar vaziri",
                 "O'yinlarda eng ko'p to'g'ri javob topgan yakka bilimdonlar, intellektual tezkorlik va faxriy Zakovat kubogi sohiblari ro'yxati.",
-                List.of("Eng yaxshi bilimdon", "Sinfi", "To'g'ri topilgan savollar soni", "Diplom va mukofotlar"), "event");
+                List.of("Eng yaxshi bilimdon", "Sinfi", "To'g'ri topilgan savollar soni", "Diplom va mukofotlar"), "school");
+
+        // ====================================================
+        // 6. XALQARO VA RESPUBLIKA SERTIFIKATLARI
+        // ====================================================
+        addReport("CERT-01", "Xalqaro va respublika sertifikatlari umumiy reyestri (IELTS, SAT, CEFR, IT)",
+                "SERTIFIKAT", "Sertifikatlar Reyestri", "Raqamli IT vaziri",
+                "Maktab bo'yicha barcha o'quvchilarning IELTS, SAT, CEFR, IT va fan olimpiadasi sertifikatlari to'liq reyestri va sinflar kesimi.",
+                List.of("Jami sertifikatlar", "IELTS / SAT / CEFR", "IT sertifikatlari", "Sinflar qamrovi"), "school");
+
+        addReport("CERT-02", "Sinflar kesimida sertifikat faolligi va yetakchi o'quvchilar reytingi",
+                "SERTIFIKAT", "Sertifikatlar Reyestri", "Bosh analitik (J. To'xtayev)",
+                "Har bir sinf va parallel kesimida sertifikatga ega o'quvchilar soni, eng faol sinflar va Top o'quvchilar ro'yxati.",
+                List.of("Sinf kodi", "Sertifikatlar soni", "Top o'quvchilar", "Yo'nalishlar taqsimoti"), "school");
     }
 
     public List<Map<String, Object>> getAllReports() {
@@ -186,22 +202,31 @@ public class ReportCatalogService {
 
         Map<String, Object> stats = new LinkedHashMap<>();
 
-        if ("TADBIR".equalsIgnoreCase(category) || "SPORT".equalsIgnoreCase(category) || "ZAKOVAT".equalsIgnoreCase(category) || "event".equalsIgnoreCase(targetScope)) {
+        if ("TADBIR".equalsIgnoreCase(category) || ("SPORT".equalsIgnoreCase(category) && "event".equalsIgnoreCase(targetScope))) {
             stats.put("isEvent", true);
             stats.put("totalEvents", events.size());
 
-            SchoolEvent ev = !events.isEmpty() ? events.get(0) : null;
+            SchoolEvent ev = "SPORT".equalsIgnoreCase(category)
+                    ? events.stream().filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport")) || (e.getTitle() != null && e.getTitle().toLowerCase().contains("sport"))).findFirst().orElse(!events.isEmpty() ? events.get(0) : null)
+                    : (!events.isEmpty() ? events.get(0) : null);
             if (ev != null) {
                 List<EventParticipant> parts = eventService.getParticipants(ev.getId());
                 long attended = parts.stream().filter(p -> "QATNASHDI".equalsIgnoreCase(p.getAttendance())).count();
                 long absent = parts.size() - attended;
                 double rate = parts.isEmpty() ? 0.0 : Math.round((attended * 1000.0) / parts.size()) / 10.0;
-                List<String> distinctClasses = parts.stream()
-                        .map(EventParticipant::getClassCode)
-                        .filter(c -> c != null && !c.isBlank())
-                        .distinct()
-                        .sorted()
-                        .toList();
+                List<String> distinctClasses = new ArrayList<>();
+                if (ev.getParticipatingClasses() != null && !ev.getParticipatingClasses().isBlank()) {
+                    for (String cc : ev.getParticipatingClasses().split(",")) {
+                        if (!cc.trim().isBlank()) distinctClasses.add(cc.trim());
+                    }
+                } else {
+                    distinctClasses.addAll(parts.stream()
+                            .map(EventParticipant::getClassCode)
+                            .filter(c -> c != null && !c.isBlank())
+                            .distinct()
+                            .sorted()
+                            .toList());
+                }
 
                 stats.put("selectedEventTitle", ev.getTitle());
                 stats.put("eventDate", ev.getEventDate() != null ? ev.getEventDate() : "-");
@@ -230,37 +255,64 @@ public class ReportCatalogService {
                 stats.put("selectedEventTitle", "Hozircha tadbirlar kiritilmagan");
                 preview.put("previewRows", Collections.emptyList());
             }
-        } else if ("VAZIRLIK".equalsIgnoreCase(category)) {
+        } else if ("ZAKOVAT".equalsIgnoreCase(category)) {
+            List<ZakovatTeam> teams = zakovatService != null ? zakovatService.getAllTeams() : Collections.emptyList();
             stats.put("isEvent", false);
-            stats.put("isCabinet", true);
-            stats.put("totalMinisters", 10);
-            stats.put("totalMinistries", 8);
-            stats.put("totalClasses", classes.size());
+            stats.put("isZakovat", true);
             stats.put("totalStudents", students.size());
-            stats.put("executionRate", 92.5);
+            stats.put("totalCerts", certs.size());
+            stats.put("totalTeams", teams.size());
+            stats.put("totalClasses", classes.size());
+            stats.put("avgChsb", Math.round(students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
+            stats.put("avgFinal", Math.round(students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
 
             List<Map<String, Object>> rows = new ArrayList<>();
-            for (int i = 0; i < Math.min(10, students.size()); i++) {
-                Student s = students.get(i);
+            for (ZakovatTeam t : teams) {
                 Map<String, Object> row = new LinkedHashMap<>();
-                row.put("id", s.getId());
-                row.put("fullName", s.getFullName());
-                row.put("classCode", s.getClassCode());
-                row.put("certCount", s.getCertCount());
-                row.put("avgChsb", s.getAvgChsb());
-                row.put("avgFinal", s.getAvgFinal());
-                row.put("phone", s.getPhone());
+                row.put("id", t.getId());
+                row.put("fullName", t.getTeamName() + (t.getCaptainName() != null && !t.getCaptainName().isBlank() ? " (" + t.getCaptainName() + ")" : ""));
+                row.put("classCode", t.getClassCode());
+                row.put("certCount", t.getRoundsPlayed());
+                row.put("avgChsb", t.getScore());
+                row.put("avgFinal", t.getRankPosition());
+                row.put("phone", "-");
+                rows.add(row);
+            }
+            preview.put("previewRows", rows);
+        } else if ("VAZIRLIK".equalsIgnoreCase(category)) {
+            List<SystemUser> cabinet = roleService.getCabinetMembers();
+            long activeCabinet = cabinet.stream().filter(SystemUser::isActive).count();
+            stats.put("isEvent", false);
+            stats.put("isCabinet", true);
+            stats.put("totalMinisters", cabinet.size());
+            stats.put("activeMinisters", activeCabinet);
+            stats.put("totalClasses", classes.size());
+            stats.put("totalStudents", students.size());
+            stats.put("totalCerts", certs.size());
+            stats.put("avgChsb", Math.round(students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
+            stats.put("avgFinal", Math.round(students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
+
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (SystemUser u : cabinet) {
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("id", u.getId());
+                row.put("fullName", u.getFullName() + " — " + (u.getRoleDisplayName() != null ? u.getRoleDisplayName() : u.getRoleName()));
+                row.put("classCode", u.getClassCode() != null ? u.getClassCode() : "Maktab");
+                row.put("certCount", u.isActive() ? 1 : 0);
+                row.put("avgChsb", "-");
+                row.put("avgFinal", u.isActive() ? "Faol" : "Nofaol");
+                row.put("phone", u.getPhone() != null ? u.getPhone() : "-");
                 rows.add(row);
             }
             preview.put("previewRows", rows);
         } else {
-            // CHSB / Academic
+            // CHSB / SERTIFIKAT / Academic
             int totalStudents = students.size();
             int totalCerts = certs.size();
             int totalEvents = events.size();
 
-            double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).average().orElse(0.0);
-            double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).average().orElse(0.0);
+            double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
+            double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
 
             long atRiskCount = students.stream().filter(s -> s.getAvgFinal() > 0 && s.getAvgFinal() < 60).count();
             long honorsCount = students.stream().filter(s -> s.getAvgFinal() >= 86).count();

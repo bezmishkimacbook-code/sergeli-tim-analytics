@@ -144,7 +144,10 @@ public class StudentService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE students SET class_id=?, full_name=?, gender=?, birth_date=?, phone=?, telegram_username=?, photo_url=?, notes=? WHERE id=?";
+            boolean hasPhoto = s.getPhotoUrl() != null && !s.getPhotoUrl().isBlank();
+            String sql = hasPhoto
+                    ? "UPDATE students SET class_id=?, full_name=?, gender=?, birth_date=?, phone=?, telegram_username=?, photo_url=?, notes=? WHERE id=?"
+                    : "UPDATE students SET class_id=?, full_name=?, gender=?, birth_date=?, phone=?, telegram_username=?, notes=? WHERE id=?";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setLong(1, s.getClassId());
@@ -153,9 +156,14 @@ public class StudentService {
                 ps.setString(4, s.getBirthDate());
                 ps.setString(5, s.getPhone());
                 ps.setString(6, s.getTelegramUsername());
-                ps.setString(7, s.getPhotoUrl());
-                ps.setString(8, s.getNotes());
-                ps.setLong(9, s.getId());
+                if (hasPhoto) {
+                    ps.setString(7, s.getPhotoUrl());
+                    ps.setString(8, s.getNotes());
+                    ps.setLong(9, s.getId());
+                } else {
+                    ps.setString(7, s.getNotes());
+                    ps.setLong(8, s.getId());
+                }
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();

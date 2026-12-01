@@ -100,13 +100,9 @@ public class AuthService {
 
         if (userDbPass != null && !userDbPass.isBlank()) {
             passMatch = userDbPass.equals(password);
-        }
-        if (!passMatch && ("Mr_Life".equalsIgnoreCase(user.getUsername()) || "jonizz_dev".equalsIgnoreCase(user.getUsername()))) {
+        } else if ("Mr_Life".equalsIgnoreCase(user.getUsername()) || "jonizz_dev".equalsIgnoreCase(user.getUsername())) {
             passMatch = "MrLife2026!".equals(password)
-                    || "Mr_Life2026!".equals(password)
-                    || "mrlife2026!".equals(password)
-                    || (defaultAdminPassword != null && defaultAdminPassword.equals(password))
-                    || "jonizz2026!".equals(password);
+                    || (defaultAdminPassword != null && defaultAdminPassword.equals(password));
         }
 
         if (!passMatch) {

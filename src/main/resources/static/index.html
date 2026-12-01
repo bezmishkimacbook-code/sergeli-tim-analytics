@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sergeli TIM — Tahliliy Monitoring Tizimi</title>
   <link rel="icon" href="/logo.webp">
-  <link rel="stylesheet" href="/styles.css?v=2.6">
+  <link rel="stylesheet" href="/styles.css?v=2.7">
   <!-- Chart.js for beautiful analytical graphs -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -491,6 +491,7 @@
                   <th>Sinf</th>
                   <th>Eski sinf</th>
                   <th>Sertifikatlar</th>
+                  <th>Tadbir faolligi</th>
                   <th>Yakuniy ball</th>
                 </tr>
               </thead>
@@ -584,7 +585,7 @@
           <p class="cabinet-motto" style="font-size:14px; color:var(--text); font-style:italic;">
             “Maqsadimiz — bir jamoa bo‘lib, maktab hayotini yanada rivojlantirish!”
           </p>
-          <button type="button" class="btn primary small" onclick="openAddMinisterModal()" style="margin-top:12px; align-self:flex-start;">➕ Yangi Vazir / Parlamet a'zosi qo'shish</button>
+          <button type="button" class="btn primary small" onclick="openAddMinisterModal()" style="margin-top:12px; align-self:flex-start;">➕ Yangi Vazir / Parlament a'zosi qo'shish</button>
         </div>
       </div>
 
@@ -614,6 +615,7 @@
         </div>
         <div class="filter-pills" id="catalogCategoryPills">
           <button class="pill-btn active" onclick="setCatalogFilter('ALL')">Barchasi</button>
+          <button class="pill-btn" onclick="setCatalogFilter('SERTIFIKAT')">Sertifikatlar</button>
           <button class="pill-btn" onclick="setCatalogFilter('TADBIR')">Tadbirlar va Davomat</button>
           <button class="pill-btn" onclick="setCatalogFilter('CHSB')">CHSB va Baholar</button>
           <button class="pill-btn" onclick="setCatalogFilter('VAZIRLIK')">Vazirlar faoliyati (KPI)</button>
@@ -1411,7 +1413,7 @@
   <div class="modal-overlay" id="cabinetEditModal">
     <div class="modal-card" style="max-width:550px;">
       <div class="modal-head">
-        <h3 id="cabinetEditModalTitle">Vazir / Parlamet a'zosini tahrirlash</h3>
+        <h3 id="cabinetEditModalTitle">Vazir / Parlament a'zosini tahrirlash</h3>
         <button class="btn-icon" onclick="closeModal('cabinetEditModal')">✕</button>
       </div>
       <form id="cabinetEditForm" onsubmit="saveCabinetMember(event)">
@@ -1422,8 +1424,8 @@
             <input type="text" id="editCabinetFullName" class="form-control" required placeholder="Masalan: Karimov Jasur">
           </div>
           <div class="form-group">
-            <label>Lavozimi / Vazirlik nomi:</label>
-            <input type="text" id="editCabinetRoleDisplayName" class="form-control" placeholder="Raqamli texnologiyalar va IT vaziri">
+            <label>Lavozimi / Vazirlik portfeli: <span style="color:red;">*</span></label>
+            <select id="editCabinetRoleId" class="form-control" required></select>
           </div>
           <div class="form-row">
             <div class="form-group">
@@ -1515,6 +1517,6 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=2.6"></script>
+  <script src="/app.js?v=2.7"></script>
 </body>
 </html>

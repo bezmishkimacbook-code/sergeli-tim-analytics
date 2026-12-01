@@ -169,6 +169,35 @@ public class EventService {
 
     public EventParticipant saveParticipant(EventParticipant ep) {
         if (ep.getId() == null) {
+            // Avoid duplicate participant (same event + same studentId or same full_name)
+            try (Connection conn = db.getConnection()) {
+                if (ep.getStudentId() != null) {
+                    try (PreparedStatement psDup = conn.prepareStatement(
+                            "SELECT id FROM event_participants WHERE event_id = ? AND student_id = ? LIMIT 1")) {
+                        psDup.setLong(1, ep.getEventId());
+                        psDup.setLong(2, ep.getStudentId());
+                        try (ResultSet rs = psDup.executeQuery()) {
+                            if (rs.next()) {
+                                ep.setId(rs.getLong("id"));
+                                return saveParticipant(ep);
+                            }
+                        }
+                    }
+                } else if (ep.getStudentName() != null && !ep.getStudentName().isBlank()) {
+                    try (PreparedStatement psDup = conn.prepareStatement(
+                            "SELECT id FROM event_participants WHERE event_id = ? AND LOWER(TRIM(full_name)) = LOWER(TRIM(?)) LIMIT 1")) {
+                        psDup.setLong(1, ep.getEventId());
+                        psDup.setString(2, ep.getStudentName());
+                        try (ResultSet rs = psDup.executeQuery()) {
+                            if (rs.next()) {
+                                ep.setId(rs.getLong("id"));
+                                return saveParticipant(ep);
+                            }
+                        }
+                    }
+                }
+            } catch (SQLException ignored) {}
+
             String sql = "INSERT INTO event_participants (event_id, student_id, full_name, class_code, attendance, role_or_result, is_minister) VALUES (?, ?, ?, ?, ?, ?, ?)";
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
@@ -187,14 +216,23 @@ public class EventService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE event_participants SET full_name=?, class_code=?, attendance=?, role_or_result=?, is_minister=? WHERE id=?";
+            // Preserve existing full_name, class_code, is_minister when doing partial updates (e.g. attendance/role change)
+            String sql = """
+                UPDATE event_participants
+                SET full_name = COALESCE(?, full_name),
+                    class_code = COALESCE(?, class_code),
+                    attendance = COALESCE(?, attendance),
+                    role_or_result = COALESCE(?, role_or_result),
+                    is_minister = COALESCE(?, is_minister)
+                WHERE id = ?
+            """;
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
-                ps.setString(1, ep.getStudentName());
-                ps.setString(2, ep.getClassCode());
-                ps.setString(3, ep.getAttendance());
-                ps.setString(4, ep.getRoleOrResult());
-                ps.setInt(5, ep.isMinister() ? 1 : 0);
+                if (ep.getStudentName() != null && !ep.getStudentName().isBlank()) ps.setString(1, ep.getStudentName()); else ps.setNull(1, Types.VARCHAR);
+                if (ep.getClassCode() != null && !ep.getClassCode().isBlank()) ps.setString(2, ep.getClassCode()); else ps.setNull(2, Types.VARCHAR);
+                if (ep.getAttendance() != null && !ep.getAttendance().isBlank()) ps.setString(3, ep.getAttendance()); else ps.setNull(3, Types.VARCHAR);
+                if (ep.getRoleOrResult() != null) ps.setString(4, ep.getRoleOrResult()); else ps.setNull(4, Types.VARCHAR);
+                if (ep.getIsMinisterRaw() != null) ps.setInt(5, ep.isMinister() ? 1 : 0); else ps.setNull(5, Types.INTEGER);
                 ps.setLong(6, ep.getId());
                 ps.executeUpdate();
             } catch (SQLException e) {

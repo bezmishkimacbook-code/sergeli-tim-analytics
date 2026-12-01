@@ -21,7 +21,11 @@ public class DatabaseService {
     }
 
     public Connection getConnection() throws SQLException {
-        return DriverManager.getConnection(getUrl());
+        Connection conn = DriverManager.getConnection(getUrl());
+        try (Statement s = conn.createStatement()) {
+            s.execute("PRAGMA foreign_keys = ON;");
+        } catch (SQLException ignored) {}
+        return conn;
     }
 
     @PostConstruct
@@ -123,18 +127,23 @@ public class DatabaseService {
                 );
             """);
 
-            // Event participants table
+            // Event participants table (student_id nullable so Parliament/Ministers can also be tracked)
             stmt.execute("""
                 CREATE TABLE IF NOT EXISTS event_participants (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     event_id INTEGER NOT NULL,
-                    student_id INTEGER NOT NULL,
+                    student_id INTEGER,
+                    full_name TEXT,
+                    class_code TEXT,
                     attendance TEXT DEFAULT 'QATNASHDI',
                     role_or_result TEXT,
+                    is_minister INTEGER DEFAULT 0,
                     FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
                     FOREIGN KEY(student_id) REFERENCES students(id) ON DELETE CASCADE
                 );
             """);
+
+            migrateEventParticipantsTable(conn);
 
             // Roles table
             stmt.execute("""
@@ -297,13 +306,9 @@ public class DatabaseService {
             """);
         } catch (Exception ignored) {}
         try (Statement s = conn.createStatement()) {
-            s.execute("UPDATE system_users SET password = 'MrLife2026!' WHERE id = 1 OR username = 'Mr_Life' OR username = 'jonizz_dev'");
-            s.execute("UPDATE system_users SET username = 'Mr_Life' WHERE id = 1 OR username = 'jonizz_dev'");
-            s.execute("UPDATE classes SET starasta_contact = '+998 90 123 45 67' WHERE starasta_contact LIKE '%samira%'");
-            s.execute("DELETE FROM students WHERE full_name LIKE '%O''quvchi%' OR full_name LIKE '%F.I.SH%' OR full_name LIKE '%Aliyev Vali%' OR full_name LIKE '%Samira Sanjarova%' OR full_name IN ('A', 'B', 'V')");
-            s.execute("DELETE FROM certificates WHERE title LIKE '%IELTS%' AND (submitted_by LIKE '%jonizz%' OR submitted_by LIKE '%dev%' OR submitted_by LIKE '%Mr_Life%')");
-            s.execute("DELETE FROM certificates WHERE title LIKE '%Milliy B2%' OR title LIKE '%SAT 1400%' OR student_id NOT IN (SELECT id FROM students)");
-            s.execute("DELETE FROM system_users WHERE username IN ('samira_s', 'adhamjon_prezident', 'sevinch_talim', 'ali_sport', 'dilnura_eko', 'boburmirzo_vazir', 'mohinur_qizlar', 'nursulton_strateg', 'muhammad_fan')");
+            // Only set default password if password is NULL or blank so user password changes persist across restarts
+            s.execute("UPDATE system_users SET username = 'Mr_Life' WHERE id = 1 AND username = 'jonizz_dev'");
+            s.execute("UPDATE system_users SET password = 'MrLife2026!' WHERE (id = 1 OR username = 'Mr_Life') AND (password IS NULL OR TRIM(password) = '')");
         } catch (Exception ignored) {}
 
         // Ensure all Presidential & Administrative roles exist
@@ -368,8 +373,7 @@ public class DatabaseService {
         };
 
         String checkUserSql = "SELECT id FROM system_users WHERE username = ?";
-        String insertUserSql = "INSERT INTO system_users (username, full_name, role_id, class_code, phone, telegram_contact, active) VALUES (?, ?, ?, ?, ?, ?, 1)";
-        String updateUserSql = "UPDATE system_users SET full_name=?, role_id=?, class_code=?, phone=?, telegram_contact=? WHERE username=?";
+        String insertUserSql = "INSERT INTO system_users (username, full_name, role_id, class_code, phone, telegram_contact, active, password) VALUES (?, ?, ?, ?, ?, ?, 1, 'MrLife2026!')";
 
         for (Object[] mem : cabinetMembers) {
             String uName = (String) mem[0];
@@ -392,19 +396,8 @@ public class DatabaseService {
             try (PreparedStatement psCheck = conn.prepareStatement(checkUserSql)) {
                 psCheck.setString(1, uName);
                 try (ResultSet rs = psCheck.executeQuery()) {
-                    if (rs.next()) {
-                        // update existing
-                        try (PreparedStatement psUp = conn.prepareStatement(updateUserSql)) {
-                            psUp.setString(1, fName);
-                            psUp.setLong(2, roleId);
-                            psUp.setString(3, cCode);
-                            psUp.setString(4, phone);
-                            psUp.setString(5, tg);
-                            psUp.setString(6, uName);
-                            psUp.executeUpdate();
-                        }
-                    } else {
-                        // insert new
+                    if (!rs.next()) {
+                        // insert only if not present so admin edits persist
                         try (PreparedStatement psIn = conn.prepareStatement(insertUserSql)) {
                             psIn.setString(1, uName);
                             psIn.setString(2, fName);
@@ -416,6 +409,72 @@ public class DatabaseService {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    private void migrateEventParticipantsTable(Connection conn) {
+        boolean needsRebuild = false;
+        boolean hasFullName = false;
+        boolean hasClassCode = false;
+        boolean hasIsMinister = false;
+
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery("PRAGMA table_info(event_participants)")) {
+            while (rs.next()) {
+                String col = rs.getString("name");
+                int notNull = rs.getInt("notnull");
+                if ("student_id".equalsIgnoreCase(col) && notNull == 1) {
+                    needsRebuild = true;
+                }
+                if ("full_name".equalsIgnoreCase(col)) hasFullName = true;
+                if ("class_code".equalsIgnoreCase(col)) hasClassCode = true;
+                if ("is_minister".equalsIgnoreCase(col)) hasIsMinister = true;
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return;
+        }
+
+        if (needsRebuild) {
+            try (Statement s = conn.createStatement()) {
+                s.execute("PRAGMA foreign_keys = OFF;");
+                s.execute("DROP TABLE IF EXISTS event_participants_new;");
+                s.execute("""
+                    CREATE TABLE event_participants_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        event_id INTEGER NOT NULL,
+                        student_id INTEGER,
+                        full_name TEXT,
+                        class_code TEXT,
+                        attendance TEXT DEFAULT 'QATNASHDI',
+                        role_or_result TEXT,
+                        is_minister INTEGER DEFAULT 0,
+                        FOREIGN KEY(event_id) REFERENCES events(id) ON DELETE CASCADE,
+                        FOREIGN KEY(student_id) REFERENCES students(id) ON DELETE CASCADE
+                    );
+                """);
+                String fnExpr = hasFullName ? "full_name" : "NULL";
+                String ccExpr = hasClassCode ? "class_code" : "NULL";
+                String imExpr = hasIsMinister ? "is_minister" : "0";
+                s.execute("INSERT INTO event_participants_new (id, event_id, student_id, full_name, class_code, attendance, role_or_result, is_minister) "
+                        + "SELECT id, event_id, student_id, " + fnExpr + ", " + ccExpr + ", attendance, role_or_result, " + imExpr + " FROM event_participants;");
+                s.execute("DROP TABLE event_participants;");
+                s.execute("ALTER TABLE event_participants_new RENAME TO event_participants;");
+                s.execute("PRAGMA foreign_keys = ON;");
+                System.out.println("Migrated event_participants table successfully (nullable student_id + minister columns).");
+            } catch (SQLException e) {
+                e.printStackTrace();
+            }
+        } else {
+            if (!hasFullName) {
+                try (Statement s = conn.createStatement()) { s.execute("ALTER TABLE event_participants ADD COLUMN full_name TEXT"); } catch (Exception ignored) {}
+            }
+            if (!hasClassCode) {
+                try (Statement s = conn.createStatement()) { s.execute("ALTER TABLE event_participants ADD COLUMN class_code TEXT"); } catch (Exception ignored) {}
+            }
+            if (!hasIsMinister) {
+                try (Statement s = conn.createStatement()) { s.execute("ALTER TABLE event_participants ADD COLUMN is_minister INTEGER DEFAULT 0"); } catch (Exception ignored) {}
             }
         }
     }

@@ -1,14 +1,20 @@
 package uz.sergelitim.analytics.model;
 
+import com.fasterxml.jackson.annotation.JsonAlias;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 public class EventParticipant {
     private Long id;
     private Long eventId;
     private Long studentId;
+    @JsonAlias("fullName")
     private String studentName;
     private String classCode;
     private String attendance;   // QATNASHDI, KELMADI, SABABLI
     private String roleOrResult; // 1-o'rin, Spiker, Ishtirokchi, Tashkilotchi, etc.
-    private boolean isMinister;
+    @JsonProperty("isMinister")
+    @JsonAlias("minister")
+    private Boolean isMinister;
 
     public EventParticipant() {}
 
@@ -26,6 +32,10 @@ public class EventParticipant {
     public void setAttendance(String attendance) { this.attendance = attendance; }
     public String getRoleOrResult() { return roleOrResult; }
     public void setRoleOrResult(String roleOrResult) { this.roleOrResult = roleOrResult; }
-    public boolean isMinister() { return isMinister; }
-    public void setMinister(boolean minister) { isMinister = minister; }
+    @JsonProperty("isMinister")
+    public boolean isMinister() { return Boolean.TRUE.equals(isMinister); }
+    public Boolean getIsMinisterRaw() { return isMinister; }
+    @JsonProperty("isMinister")
+    @JsonAlias("minister")
+    public void setMinister(Boolean minister) { this.isMinister = minister; }
 }

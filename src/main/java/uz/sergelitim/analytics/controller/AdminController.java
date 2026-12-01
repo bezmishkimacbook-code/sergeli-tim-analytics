@@ -55,10 +55,20 @@ public class AdminController {
             if (u.getFullName() == null || u.getFullName().trim().isBlank()) {
                 return ResponseEntity.badRequest().body(Map.of("error", "F.I.SH. kiritilishi shart!"));
             }
+            if (u.getId() == null) {
+                SystemUser existing = roleService.getUserByUsername(u.getUsername().trim());
+                if (existing != null) {
+                    return ResponseEntity.badRequest().body(Map.of("error", "Bu login ('" + u.getUsername().trim() + "') allaqachon band! Boshqa login kiriting."));
+                }
+            }
             if (u.getRoleId() == null) {
-                u.setRoleId(6L); // Default role
+                var sardor = roleService.getRoleByName("SARDOR");
+                u.setRoleId(sardor != null ? sardor.getId() : 1L);
             }
             SystemUser saved = roleService.saveUser(u);
+            if (saved.getId() == null) {
+                return ResponseEntity.badRequest().body(Map.of("error", "Akkountni saqlashda xatolik! Login noyob ekanligini tekshiring."));
+            }
             saved.setPassword("••••••••");
             return ResponseEntity.ok(Map.of("success", true, "user", saved));
         } catch (SecurityException e) {

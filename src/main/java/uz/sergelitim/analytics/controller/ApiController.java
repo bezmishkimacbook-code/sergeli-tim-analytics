@@ -223,8 +223,8 @@ public class ApiController {
         int totalStudents = students.size();
         int totalClasses = classes.size();
         int totalCerts = certs.size();
-        double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).average().orElse(0.0);
-        double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).average().orElse(0.0);
+        double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
+        double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
 
         Map<String, Object> res = new HashMap<>();
         res.put("totalStudents", totalStudents);
@@ -255,8 +255,8 @@ public class ApiController {
                     .toList();
 
             int certCount = classStudents.stream().mapToInt(Student::getCertCount).sum();
-            double avgFinal = classStudents.stream().mapToDouble(Student::getAvgFinal).average().orElse(0.0);
-            double avgChsb = classStudents.stream().mapToDouble(Student::getAvgChsb).average().orElse(0.0);
+            double avgFinal = classStudents.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
+            double avgChsb = classStudents.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
             int volHours = classStudents.stream().mapToInt(Student::getVolunteerHours).sum();
 
             Map<String, Object> row = new HashMap<>();
@@ -302,8 +302,8 @@ public class ApiController {
             Map<String, Object> st = new HashMap<>();
             st.put("studentCount", list.size());
             st.put("certCount", list.stream().mapToInt(Student::getCertCount).sum());
-            st.put("avgBsb", Math.round(list.stream().mapToDouble(Student::getAvgBsb).average().orElse(0.0) * 10.0) / 10.0);
-            st.put("avgChsb", Math.round(list.stream().mapToDouble(Student::getAvgChsb).average().orElse(0.0) * 10.0) / 10.0);
+            st.put("avgBsb", Math.round(list.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
+            st.put("avgChsb", Math.round(list.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0) * 10.0) / 10.0);
             map.put(g, st);
         }
         return map;
@@ -342,6 +342,8 @@ public class ApiController {
                         req.setIncCertificates(true);
                     } else if ("TADBIR".equalsIgnoreCase(cat) || "SPORT".equalsIgnoreCase(cat) || "ZAKOVAT".equalsIgnoreCase(cat)) {
                         req.setIncEvents(true);
+                    } else if ("VAZIRLIK".equalsIgnoreCase(cat)) {
+                        // Cabinet specialized report handled by code prefix CAB/VAZ
                     } else {
                         req.setIncStudentList(true);
                     }
@@ -410,6 +412,7 @@ public class ApiController {
                 item.put("id", u.getId());
                 item.put("username", u.getUsername());
                 item.put("fullName", u.getFullName());
+                item.put("roleId", u.getRoleId());
                 item.put("roleName", u.getRoleName());
                 item.put("roleDisplayName", u.getRoleDisplayName());
                 item.put("ministryTitle", meta[0]);
@@ -489,24 +492,65 @@ public class ApiController {
         return ResponseEntity.noContent().build();
     }
 
-    // ================= CABINET MEMBER UPDATE =================
+    // ================= CABINET MEMBER CREATE / UPDATE / DELETE =================
     @PostMapping("/council/cabinet/member")
     public ResponseEntity<?> updateCabinetMember(@RequestBody Map<String, Object> body) {
-        Long id = body.get("id") != null ? Long.valueOf(body.get("id").toString()) : null;
+        Long id = (body.get("id") != null && !String.valueOf(body.get("id")).isBlank())
+                ? Long.valueOf(body.get("id").toString()) : null;
+
+        String fullName = body.get("fullName") != null ? String.valueOf(body.get("fullName")).trim() : "";
+        if (fullName.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "F.I.SH. kiritilishi shart!"));
+        }
+
+        Long requestedRoleId = null;
+        if (body.get("roleId") != null && !String.valueOf(body.get("roleId")).isBlank()) {
+            try { requestedRoleId = Long.valueOf(body.get("roleId").toString()); } catch (NumberFormatException ignored) {}
+        }
+
+        SystemUser user;
         if (id == null) {
-            return ResponseEntity.badRequest().body(Map.of("error", "ID talab qilinadi"));
+            user = new SystemUser();
+            String baseUser = fullName.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]+", "_").replaceAll("^_|_$", "");
+            if (baseUser.isBlank()) baseUser = "vazir";
+            String candidate = baseUser;
+            int suffix = 1;
+            while (roleService.getUserByUsername(candidate) != null) {
+                candidate = baseUser + "_" + (suffix++);
+            }
+            user.setUsername(candidate);
+            if (requestedRoleId != null) {
+                user.setRoleId(requestedRoleId);
+            } else {
+                UserRole defRole = roleService.getRoleByName("VAZIR_TALIM");
+                user.setRoleId(defRole != null ? defRole.getId() : 1L);
+            }
+            user.setActive(true);
+        } else {
+            user = roleService.getUserById(id);
+            if (user == null) {
+                return ResponseEntity.notFound().build();
+            }
+            if (requestedRoleId != null) {
+                user.setRoleId(requestedRoleId);
+            }
         }
-        SystemUser user = roleService.getUserById(id);
-        if (user == null) {
-            return ResponseEntity.notFound().build();
-        }
-        if (body.containsKey("fullName")) user.setFullName(String.valueOf(body.get("fullName")));
-        if (body.containsKey("phone")) user.setPhone(String.valueOf(body.get("phone")));
-        if (body.containsKey("telegramContact")) user.setTelegramContact(String.valueOf(body.get("telegramContact")));
-        if (body.containsKey("classCode")) user.setClassCode(String.valueOf(body.get("classCode")));
-        if (body.containsKey("roleDisplayName")) user.setRoleDisplayName(String.valueOf(body.get("roleDisplayName")));
+
+        user.setFullName(fullName);
+        if (body.containsKey("phone")) user.setPhone(body.get("phone") != null ? String.valueOf(body.get("phone")).trim() : "");
+        if (body.containsKey("telegramContact")) user.setTelegramContact(body.get("telegramContact") != null ? String.valueOf(body.get("telegramContact")).trim() : "");
+        if (body.containsKey("classCode")) user.setClassCode(body.get("classCode") != null ? String.valueOf(body.get("classCode")).trim() : "");
         if (body.containsKey("active")) user.setActive(Boolean.parseBoolean(String.valueOf(body.get("active"))));
-        roleService.saveUser(user);
-        return ResponseEntity.ok(Map.of("success", true, "user", user));
+        SystemUser saved = roleService.saveUser(user);
+        return ResponseEntity.ok(Map.of("success", true, "user", saved));
+    }
+
+    @DeleteMapping("/council/cabinet/member/{id}")
+    public ResponseEntity<?> deleteCabinetMember(@PathVariable Long id) {
+        if (id == 1L) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Bosh analitik akkountini o'chirib bo'lmaydi!"));
+        }
+        boolean ok = roleService.deleteUser(id);
+        return ok ? ResponseEntity.ok(Map.of("success", true)) : ResponseEntity.notFound().build();
     }
 }
