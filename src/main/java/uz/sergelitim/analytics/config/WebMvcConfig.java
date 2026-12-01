@@ -2,6 +2,7 @@ package uz.sergelitim.analytics.config;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.http.CacheControl;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
@@ -33,9 +34,11 @@ public class WebMvcConfig implements WebMvcConfigurer {
         if (!dir.exists()) dir.mkdirs();
 
         registry.addResourceHandler("/uploads/**")
-                .addResourceLocations("file:" + dir.getAbsolutePath() + File.separator);
+                .addResourceLocations("file:" + dir.getAbsolutePath() + File.separator)
+                .setCacheControl(CacheControl.noCache().mustRevalidate());
 
         registry.addResourceHandler("/**")
-                .addResourceLocations("classpath:/static/");
+                .addResourceLocations("classpath:/static/")
+                .setCacheControl(CacheControl.noStore().mustRevalidate());
     }
 }

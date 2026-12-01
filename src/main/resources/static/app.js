@@ -2659,7 +2659,8 @@ function renderCatalogSpotlight() {
       <p class="spotlight-desc">Barcha sahifalar: Taqvim, Direktor Kubogi (7 o'yin, gollar, tarkiblar), Zakovat (20 jamoa), Faxrlarimiz, Reyting va O'yinlar.</p>
       <div class="spotlight-actions">
         <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.xlsx" download class="fmt-badge-btn fmt-xlsx" style="text-decoration:none;">⬇ Excel (9 varaq)</a>
-        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.docx" download class="fmt-badge-btn fmt-docx" style="text-decoration:none;">⬇ Word (DOCX)</a>
+        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.docx" download class="fmt-badge-btn fmt-docx" style="text-decoration:none;">⬇ Word (A4)</a>
+        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.pdf" download class="fmt-badge-btn fmt-pdf" style="text-decoration:none;">⬇ PDF (A4)</a>
       </div>
     </div>
 
