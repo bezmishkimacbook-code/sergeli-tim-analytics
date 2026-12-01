@@ -12,29 +12,55 @@ public class FuzzyMatcher {
     private static final LevenshteinDistance LEVENSHTEIN = new LevenshteinDistance();
 
     /**
-     * Normalizes text: trims, lowercases, replaces cyrillic lookalikes with latin, removes extra symbols.
+     * Normalizes text: trims, lowercases, transliterates Cyrillic (Uzbek/Russian) to Latin, normalizes apostrophes.
      */
     public static String normalize(String input) {
         if (input == null) return "";
         String s = input.trim().toLowerCase(Locale.ROOT);
-        s = s.replace('а', 'a')
-             .replace('б', 'b')
-             .replace('в', 'v')
-             .replace('г', 'g')
-             .replace('д', 'd')
-             .replace('е', 'e')
-             .replace('с', 's')
-             .replace('х', 'x')
-             .replace('о', 'o')
-             .replace('р', 'r')
-             .replace('к', 'k')
-             .replace('м', 'm')
-             .replace('т', 't')
-             .replace('у', 'u')
-             .replace("‘", "'")
-             .replace("’", "'")
-             .replace("`", "'");
-        return s;
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            switch (ch) {
+                case 'а' -> sb.append('a');
+                case 'б' -> sb.append('b');
+                case 'в' -> sb.append('v');
+                case 'г' -> sb.append('g');
+                case 'ғ' -> sb.append("g'");
+                case 'д' -> sb.append('d');
+                case 'е' -> sb.append('e');
+                case 'ё' -> sb.append("yo");
+                case 'ж' -> sb.append('j');
+                case 'з' -> sb.append('z');
+                case 'и' -> sb.append('i');
+                case 'й' -> sb.append('y');
+                case 'к' -> sb.append('k');
+                case 'қ' -> sb.append('q');
+                case 'л' -> sb.append('l');
+                case 'м' -> sb.append('m');
+                case 'н' -> sb.append('n');
+                case 'о' -> sb.append('o');
+                case 'п' -> sb.append('p');
+                case 'р' -> sb.append('r');
+                case 'с' -> sb.append('s');
+                case 'т' -> sb.append('t');
+                case 'у' -> sb.append('u');
+                case 'ў' -> sb.append("o'");
+                case 'ф' -> sb.append('f');
+                case 'х', 'ҳ' -> sb.append('x');
+                case 'ц' -> sb.append("ts");
+                case 'ч' -> sb.append("ch");
+                case 'ш' -> sb.append("sh");
+                case 'щ' -> sb.append("sh");
+                case 'ъ', 'ь' -> {}
+                case 'ы' -> sb.append('i');
+                case 'э' -> sb.append('e');
+                case 'ю' -> sb.append("yu");
+                case 'я' -> sb.append("ya");
+                case '‘', '’', 'ʻ', 'ʼ', '`' -> sb.append('\'');
+                default -> sb.append(ch);
+            }
+        }
+        return sb.toString();
     }
 
     /**
@@ -201,11 +227,11 @@ public class FuzzyMatcher {
         if (rawInput == null) return "BOSHQA";
         String n = normalize(rawInput);
         if (n.contains("ielts")) return "IELTS";
-        if (n.contains("cefr") || n.contains("dtm") || n.contains("milliy")) return "CEFR";
+        if (n.contains("cefr") || n.contains("dtm") || n.contains("milliy") || n.contains("toefl") || n.contains("duolingo") || n.contains("goethe") || n.contains("topik") || n.contains("hsk")) return "CEFR";
         if (n.matches(".*\\b(sat|act)\\b.*")) return "SAT";
-        if (n.matches(".*\\b(it|python|code|coding|dastur|dasturlash|frontend|backend|cyber|cs50)\\b.*")) return "IT";
+        if (n.matches(".*\\b(it|python|java|javascript|js|code|coding|dastur|dasturlash|frontend|front-end|backend|back-end|cyber|cybersecurity|cs50|web|ai|robot|robototexnika)\\b.*")) return "IT";
         if (n.contains("olimp") || n.contains("olympiad")) return "OLIMPIADA";
-        if (n.matches(".*\\b(fan|matematika|fizika|kimyo|biologiya)\\b.*")) return "FAN";
+        if (n.matches(".*\\b(fan|matematika|fizika|kimyo|biologiya|informatika|tarix|geografiya|ona tili|ingliz|rus|nemis)\\b.*")) return "FAN";
         return "BOSHQA";
     }
 }

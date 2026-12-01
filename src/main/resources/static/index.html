@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sergeli TIM — Tahliliy Monitoring Tizimi</title>
   <link rel="icon" href="/logo.webp">
-  <link rel="stylesheet" href="/styles.css?v=2.7">
+  <link rel="stylesheet" href="/styles.css?v=2.8">
   <!-- Chart.js for beautiful analytical graphs -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -286,8 +286,9 @@
           <h1>Sertifikatlar reyestri</h1>
           <p>O'quvchilar tomonidan qo'lga kiritilgan xalqaro va respublika darajasidagi sertifikatlar</p>
         </div>
-        <div style="display:flex; gap:10px;">
-          <button class="btn primary" onclick="openCertModal()">Sertifikat qo'shish</button>
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button class="btn primary" onclick="openCertModal()">+ Sertifikat qo'shish</button>
+          <button class="btn" onclick="openBulkCertModal()" style="background:rgba(52,199,89,0.14); color:var(--green); border-color:rgba(52,199,89,0.3); font-weight:600;">👥 Ommaviy qo'shish (Ko'p sertifikat)</button>
           <button class="btn" onclick="openReportModal('certs', '')">Sertifikatlar hisoboti</button>
         </div>
       </div>
@@ -984,6 +985,39 @@
     </div>
   </div>
 
+  <!-- MODAL 4B: BULK MULTI-CERTIFICATE UPLOAD -->
+  <div class="modal-overlay" id="bulkCertModal">
+    <div class="modal-card" style="max-width:680px;">
+      <div class="modal-head">
+        <h3>👥 Ommaviy sertifikat kiritish (Ko'p sertifikat)</h3>
+        <button class="btn-icon" onclick="closeModal('bulkCertModal')">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Asosiy sinf (har bir qatorda alohida sinf yozish ham mumkin):</label>
+          <select id="bulkCertClassSelect" class="form-control"></select>
+        </div>
+        <div class="form-group">
+          <label>Sertifikatlar ro'yxati (har bir qatorga bitta o'quvchi):</label>
+          <textarea id="bulkCertLinesInput" class="form-control" rows="8" placeholder="1. Jasur Karimov - IELTS 7.5&#10;2. Malika Olimova - SAT 1400&#10;3. Ali Valiyev - Milliy sertifikat B2&#10;4. 10-A Azizbek Tursunov - Python 100%"></textarea>
+          <div style="font-size:12px; color:var(--muted); margin-top:5px;">
+            💡 Agar o'quvchi bazada hali bo'lmasa, avtomatik yaratiladi. Istalgan format ishlaydi: <code>Familiya Ism - Sertifikat Ball</code> yoki <code>9-B Familiya Ism IELTS 7.5</code>.
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Sertifikat fayllari / rasmlari (bir nechta faylni birdan tanlash mumkin):</label>
+          <input type="file" id="bulkCertFilesInput" class="form-control" accept="image/*,application/pdf" multiple>
+          <div style="font-size:12px; color:var(--muted); margin-top:4px;">1-fayl 1-qatorga, 2-fayl 2-qatorga tartib bilan biriktiriladi.</div>
+        </div>
+        <div id="bulkCertResultBox" style="display:none; margin-top:10px; padding:12px; border-radius:10px; font-size:13px;"></div>
+      </div>
+      <div class="modal-foot">
+        <button class="btn" onclick="closeModal('bulkCertModal')">Yopish</button>
+        <button class="btn primary" id="btnSaveBulkCerts" onclick="saveBulkCertificatesFromModal()">Barchasini saqlash</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ============================================== -->
   <!-- MODAL 5: ADD / EDIT ASSESSMENT (CHSB VA YAKUNIY BALL) -->
   <!-- ============================================== -->
@@ -1517,6 +1551,6 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=2.7"></script>
+  <script src="/app.js?v=2.8"></script>
 </body>
 </html>

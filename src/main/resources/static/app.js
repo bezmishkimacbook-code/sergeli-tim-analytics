@@ -1338,6 +1338,84 @@ async function deleteCertificate(id) {
   }
 }
 
+function openBulkCertModal() {
+  const sel = document.getElementById('bulkCertClassSelect');
+  if (sel) {
+    sel.innerHTML = '<option value="">-- Qatorlarda ko\'rsatilgan sinf bo\'yicha --</option>'
+      + (state.classes || []).map(c => `<option value="${c.id}">${escapeHtml(c.code)} (${escapeHtml(c.legacyCode)})</option>`).join('');
+  }
+  const ta = document.getElementById('bulkCertLinesInput');
+  if (ta) ta.value = '';
+  const fi = document.getElementById('bulkCertFilesInput');
+  if (fi) fi.value = '';
+  const rb = document.getElementById('bulkCertResultBox');
+  if (rb) { rb.style.display = 'none'; rb.innerHTML = ''; }
+  openModal('bulkCertModal');
+}
+
+async function saveBulkCertificatesFromModal() {
+  const btn = document.getElementById('btnSaveBulkCerts');
+  const defaultClassId = document.getElementById('bulkCertClassSelect')?.value || '';
+  const linesText = (document.getElementById('bulkCertLinesInput')?.value || '').trim();
+  const files = document.getElementById('bulkCertFilesInput')?.files || [];
+  const resBox = document.getElementById('bulkCertResultBox');
+
+  if (!linesText) {
+    alert('Iltimos, kamida bitta sertifikat qatorini kiriting.');
+    return;
+  }
+
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Saqlanmoqda...'; }
+  try {
+    const uploadedUrls = [];
+    for (let i = 0; i < files.length; i++) {
+      const fd = new FormData();
+      fd.append('file', files[i]);
+      const upRes = await fetch('/api/certificates/upload', { method: 'POST', body: fd });
+      if (upRes.ok) {
+        const upData = await upRes.json();
+        if (upData.fileUrl) uploadedUrls.push(upData.fileUrl);
+      }
+    }
+
+    const res = await fetch('/api/certificates/bulk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        defaultClassId: defaultClassId ? Number(defaultClassId) : null,
+        linesText,
+        fileUrls: uploadedUrls
+      })
+    });
+    const data = await res.json();
+    if (res.ok && data.addedCount > 0) {
+      showToast(`✅ ${data.addedCount} ta sertifikat muvaffaqiyatli saqlandi!`);
+      fetchAllData();
+      if (data.skippedCount > 0 && resBox) {
+        resBox.style.display = 'block';
+        resBox.style.background = 'rgba(255,149,0,0.12)';
+        resBox.style.border = '1px solid rgba(255,149,0,0.35)';
+        resBox.innerHTML = `<b>✅ Saqlandi: ${data.addedCount} ta</b><br><b>⚠️ O'tkazib yuborildi (${data.skippedCount} ta):</b><ul style="margin:6px 0 0 18px;">${(data.skipped || []).map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ul>`;
+      } else {
+        closeModal('bulkCertModal');
+      }
+    } else {
+      if (resBox) {
+        resBox.style.display = 'block';
+        resBox.style.background = 'rgba(255,59,48,0.12)';
+        resBox.style.border = '1px solid rgba(255,59,48,0.35)';
+        const errs = (data.skipped || []).map(s => `<li>${escapeHtml(s)}</li>`).join('');
+        resBox.innerHTML = `<b>⚠️ Hech qanday sertifikat saqlanmadi.</b>${errs ? `<ul style="margin:6px 0 0 18px;">${errs}</ul>` : ''}`;
+      }
+      showToast('⚠️ Formatni tekshiring');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Barchasini saqlash'; }
+  }
+}
+
 // ================= ADD / EDIT ASSESSMENT =================
 function openBsbModal(studentId = null) {
   document.getElementById('bsbModalTitle').textContent = 'CHSB va Yakuniy bahoni kiritish';

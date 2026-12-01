@@ -146,14 +146,110 @@ public class ApiController {
         Path dir = Paths.get(uploadDir);
         if (!Files.exists(dir)) Files.createDirectories(dir);
 
-        String ext = file.getOriginalFilename() != null && file.getOriginalFilename().contains(".") ?
-                file.getOriginalFilename().substring(file.getOriginalFilename().lastIndexOf(".")) : ".png";
-        String name = "cert_" + System.currentTimeMillis() + ext;
+        String ext = ".png";
+        if (file.getOriginalFilename() != null && file.getOriginalFilename().contains(".")) {
+            String rawExt = file.getOriginalFilename().substring(file.getOriginalFilename().lastIndexOf(".")).replaceAll("[^a-zA-Z0-9.]", "");
+            if (rawExt.length() >= 2 && rawExt.length() <= 6) ext = rawExt;
+        }
+        String name = "cert_" + System.currentTimeMillis() + "_" + UUID.randomUUID().toString().substring(0, 8) + ext;
         Path target = dir.resolve(name);
         try (FileOutputStream fos = new FileOutputStream(target.toFile())) {
             fos.write(file.getBytes());
         }
         return Map.of("success", true, "fileUrl", "/uploads/" + name);
+    }
+
+    @PostMapping("/certificates/bulk")
+    public ResponseEntity<?> saveBulkCertificates(@RequestBody Map<String, Object> body) {
+        Long defaultClassId = (body.get("defaultClassId") != null && !String.valueOf(body.get("defaultClassId")).isBlank())
+                ? Long.valueOf(body.get("defaultClassId").toString()) : null;
+        String linesText = body.get("linesText") != null ? String.valueOf(body.get("linesText")) : "";
+        @SuppressWarnings("unchecked")
+        List<String> fileUrls = body.get("fileUrls") instanceof List<?> l
+                ? l.stream().map(String::valueOf).toList() : Collections.emptyList();
+
+        if (linesText.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Sertifikatlar ro'yxati bo'sh!"));
+        }
+
+        List<SchoolClass> allClasses = classService.getAllClasses();
+        SchoolClass defaultClass = defaultClassId != null ? classService.getClassById(defaultClassId) : null;
+
+        String[] rawLines = linesText.split("\r?\n");
+        List<Certificate> saved = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        Map<Long, List<Student>> studentsByClass = new HashMap<>();
+
+        for (String raw : rawLines) {
+            String trimmed = raw.trim();
+            if (trimmed.isBlank()) continue;
+            String line = trimmed.replaceFirst("^[0-9]+[.)\\-:]\\s*", "").replaceFirst("^[-*•]\\s*", "").trim();
+            if (line.isBlank()) continue;
+
+            String[] clsSplit = TelegramBotService.extractClassFromLine(line);
+            SchoolClass rowClass = defaultClass;
+            if (clsSplit[0] != null) {
+                SchoolClass matched = uz.sergelitim.analytics.util.FuzzyMatcher.matchClass(clsSplit[0], allClasses);
+                if (matched != null) {
+                    rowClass = matched;
+                    line = clsSplit[1];
+                }
+            }
+            if (rowClass == null) {
+                skipped.add(trimmed + " — sinf tanlanmagan");
+                continue;
+            }
+
+            String[] parts = TelegramBotService.splitStudentAndCert(line);
+            String studentName = parts[0].replaceAll("[,•]+", " ").replaceAll("\\s+", " ").trim();
+            String certDetails = parts[1].trim();
+
+            if (!TelegramBotService.isValidStudentName(studentName)) {
+                skipped.add(trimmed + " — o'quvchi F.I.SH. noto'g'ri (kamida 2 so'z)");
+                continue;
+            }
+            if (certDetails.isBlank()) {
+                skipped.add(trimmed + " — sertifikat nomi aniqlanmadi");
+                continue;
+            }
+
+            List<Student> clsStudents = studentsByClass.computeIfAbsent(
+                    rowClass.getId(), cid -> new ArrayList<>(studentService.getStudentsByClassId(cid)));
+            Student student = uz.sergelitim.analytics.util.FuzzyMatcher.matchStudent(studentName, clsStudents);
+            if (student == null) {
+                Student ns = new Student();
+                ns.setClassId(rowClass.getId());
+                ns.setFullName(studentName);
+                ns.setGender("ERKAK");
+                student = studentService.saveStudent(ns);
+                if (student != null) clsStudents.add(student);
+            }
+
+            String score = TelegramBotService.extractScore(certDetails);
+            String cat = uz.sergelitim.analytics.util.FuzzyMatcher.matchCategory(certDetails);
+            String issuer = TelegramBotService.inferIssuer(cat, certDetails);
+            String fUrl = saved.size() < fileUrls.size() ? fileUrls.get(saved.size()) : (!fileUrls.isEmpty() ? fileUrls.get(0) : "");
+
+            Certificate c = new Certificate();
+            c.setStudentId(student.getId());
+            c.setCategory(cat);
+            c.setTitle(certDetails);
+            c.setScore(score);
+            c.setIssuer(issuer);
+            c.setIssueDate(java.time.LocalDate.now().toString());
+            c.setFileUrl(fUrl);
+            c.setVerified(true);
+            c.setSubmittedBy("Admin (Ommaviy)");
+            certificateService.saveCertificate(c);
+            saved.add(c);
+        }
+
+        return ResponseEntity.ok(Map.of(
+                "success", !saved.isEmpty(),
+                "addedCount", saved.size(),
+                "skippedCount", skipped.size(),
+                "skipped", skipped
+        ));
     }
 
     // ================= BSB / CHSB =================
