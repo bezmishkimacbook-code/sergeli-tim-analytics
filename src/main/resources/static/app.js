@@ -1000,9 +1000,22 @@ async function reviewCert(certId, status) {
   const note = inp ? inp.value.trim() : '';
 
   if (status === 'RAD_ETILGAN' && !note) {
-    showToast('⚠️ Rad etish uchun sabab (Izoh) kiriting yoki tez tugmalardan birini tanlang!');
+    showToast('⚠️ Rad etish uchun sabab (Izoh) kiriting yoki «⚡ Xulosani izohga» tugmasini bosing!');
     if (inp) inp.focus();
     return;
+  }
+
+  // Zero-Trust double-confirmation guard against accidentally approving a high-forgery-risk cert!
+  if (status === 'TASDIQLANGAN') {
+    const cert = (state.certificates || []).find(c => c.id === certId);
+    if (cert && typeof cert.trustScore === 'number' && cert.trustScore >= 0 && cert.trustScore < 45) {
+      const ok = confirm(
+        `🚨 DIQQAT! Zero-Trust tizimi bu sertifikatda SOXTA XAVFI aniqladi (Ishonchlilik: ${cert.trustScore}%).\n\n` +
+        `Sabab: ${cert.forensicSummary || 'Qalbakilashtirish belgilari topilgan'}\n\n` +
+        `Shunga qaramay qo'lda TASDIQLASHGA ishonchingiz komilmi?`
+      );
+      if (!ok) return;
+    }
   }
 
   try {
@@ -1067,7 +1080,13 @@ async function approveAllPendingCerts() {
     });
     const data = await res.json().catch(() => ({}));
     if (res.ok) {
-      showToast(`✅ ${data.approvedCount || pendingCount} ta sertifikat tasdiqlandi!`);
+      const appCnt = data.approvedCount || 0;
+      const skipCnt = data.skippedRiskyCount || 0;
+      if (skipCnt > 0) {
+        showToast(`✅ ${appCnt} ta ishonchli tasdiqlandi · 🛡️ ${skipCnt} ta shubhali/soxta xavfi bloklandi!`);
+      } else {
+        showToast(`✅ ${appCnt} ta sertifikat tasdiqlandi!`);
+      }
       await fetchAllData();
     } else {
       showToast('⚠️ Xatolik yuz berdi');
@@ -1120,28 +1139,50 @@ async function runForensicsAllCerts() {
 }
 
 let activeElaBlobUrl = null;
-async function openElaModal(certId) {
+let activeForensicModalCertId = null;
+
+async function openElaModal(certId, mode = 'tamper') {
   const c = (state.certificates || []).find(x => x.id === certId);
   if (!c || !c.fileUrl) {
     showToast('⚠️ Sertifikat rasmi mavjud emas');
     return;
   }
-  document.getElementById('elaModalTitle').textContent = `🔬 ELA Tahrirlash xaritasi — ${c.title || 'Sertifikat'} (#${c.id})`;
-  document.getElementById('elaModalSub').textContent = `${c.studentName || ''} (${c.classCode || ''}) · Asl rasm va piksel siqilish farqi xaritasi`;
-  const origImg = document.getElementById('elaOrigImg');
+  activeForensicModalCertId = certId;
+  document.getElementById('elaModalTitle').textContent = `🔬 Forensik Vizual Tahlil — ${c.title || 'Sertifikat'} (#${c.id})`;
+  document.getElementById('elaModalSub').textContent = `${c.studentName || ''} (${c.classCode || ''}) · Asl rasm bilan solishtirish`;
+  document.getElementById('elaOrigImg').src = c.fileUrl;
+  openModal('elaCompareModal');
+  await switchForensicVisualMode(mode);
+}
+
+async function switchForensicVisualMode(mode) {
+  if (!activeForensicModalCertId) return;
   const heatImg = document.getElementById('elaHeatmapImg');
   const loadEl = document.getElementById('elaLoadingState');
+  const headEl = document.getElementById('forensicRightPaneHead');
+  const btnTamper = document.getElementById('btnModeTamperMask');
+  const btnEla = document.getElementById('btnModeElaMap');
 
-  origImg.src = c.fileUrl;
+  if (btnTamper) btnTamper.classList.toggle('primary', mode === 'tamper');
+  if (btnEla) btnEla.classList.toggle('primary', mode === 'ela');
+
+  const endpoint = mode === 'tamper'
+    ? `/api/certificates/${activeForensicModalCertId}/tamper-mask`
+    : `/api/certificates/${activeForensicModalCertId}/ela-image`;
+  if (headEl) {
+    headEl.textContent = mode === 'tamper'
+      ? "🖌️ Bo'yash / Замазка xaritasi (Oq cho'tka / o'chirilgan sohalar)"
+      : '🔥 ELA Forensik xaritasi (Piksel siqilish farqi ×12)';
+  }
+
   heatImg.style.display = 'none';
   loadEl.style.display = 'block';
-  loadEl.textContent = '🔬 ELA forensik xaritasi hisoblanmoqda...';
-  openModal('elaCompareModal');
+  loadEl.textContent = '🔬 Forensik xarita hisoblanmoqda...';
 
   try {
-    const res = await fetch(`/api/certificates/${certId}/ela-image`);
+    const res = await fetch(endpoint);
     if (!res.ok) {
-      loadEl.textContent = '⚠️ Ushbu fayl uchun ELA xaritasi yaratib bo\'lmadi (PDF yoki buzilgan fayl).';
+      loadEl.textContent = '⚠️ Ushbu fayl uchun vizual xarita yaratib bo\'lmadi (PDF yoki buzilgan fayl).';
       return;
     }
     const blob = await res.blob();
@@ -1221,8 +1262,9 @@ function renderForensicPanelHtml(c, isPdf) {
           ${score >= 0 ? `<div class="trust-bar"><div class="trust-bar-fill" style="width:${score}%; background:${barColor};"></div></div>` : ''}
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button type="button" class="btn small" onclick="runCertForensics(${c.id})">🔬 Chuqur tekshirish</button>
-          ${c.fileUrl && !isPdf ? `<button type="button" class="btn small" onclick="openElaModal(${c.id})">🔥 ELA Xaritasi</button>` : ''}
+          <button type="button" class="btn small" onclick="runCertForensics(${c.id})">🔬 Zero-Trust tekshirish</button>
+          ${c.fileUrl && !isPdf ? `<button type="button" class="btn small" onclick="openElaModal(${c.id}, 'tamper')">🖌️ Замазка xaritasi</button>` : ''}
+          ${c.fileUrl && !isPdf ? `<button type="button" class="btn small" onclick="openElaModal(${c.id}, 'ela')">🔥 ELA</button>` : ''}
           ${score >= 0 && score < 75 && c.forensicSummary ? `<button type="button" class="btn small" onclick="applyForensicSummaryToIzoh(${c.id})" title="Tekshiruv xulosasini rad etish izohiga ko'chirish">⚡ Xulosani izohga</button>` : ''}
         </div>
       </div>

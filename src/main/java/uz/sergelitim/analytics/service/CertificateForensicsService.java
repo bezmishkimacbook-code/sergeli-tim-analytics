@@ -1,9 +1,15 @@
 package uz.sergelitim.analytics.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.apache.commons.text.similarity.LevenshteinDistance;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.pdmodel.PDDocument;
+import org.apache.pdfbox.pdmodel.PDDocumentInformation;
+import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import uz.sergelitim.analytics.model.Certificate;
+import uz.sergelitim.analytics.util.FuzzyMatcher;
 
 import javax.imageio.IIOImage;
 import javax.imageio.ImageIO;
@@ -26,6 +32,9 @@ import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.*;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Service
 public class CertificateForensicsService {
@@ -36,13 +45,26 @@ public class CertificateForensicsService {
     private final QrScannerService qrScannerService;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(4))
+            .connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NORMAL)
             .build();
 
     public record ForensicCheck(String layer, String status, String title, String detail) {}
 
     public record QrDomainClassification(String status, String host, String labelUz) {}
+
+    public record TextCrossMatch(
+            boolean ocrRan,
+            boolean nameMatched,
+            boolean scoreMatched,
+            boolean scoreContradicted,
+            String detectedScoreInText,
+            String extractedSnippet
+    ) {}
+
+    public record TamperRegion(int x, int y, int w, int h, String reason) {}
+
+    public record WhiteoutAnalysis(boolean detected, int suspiciousTileCount, int regionCount, List<TamperRegion> regions) {}
 
     public record ForensicReport(
             int trustScore,
@@ -53,10 +75,15 @@ public class CertificateForensicsService {
             boolean qrDetected,
             String qrContent,
             String qrDomainStatus,
+            boolean qrReplayDetected,
             boolean editorDetected,
             String editorName,
             boolean duplicateDetected,
             Long duplicateOfCertId,
+            boolean whiteoutDetected,
+            int whiteoutRegionsCount,
+            boolean ocrScoreContradicted,
+            String ocrSnippet,
             double elaMaxBlock,
             double elaSpikeRatio,
             List<ForensicCheck> checks,
@@ -64,19 +91,13 @@ public class CertificateForensicsService {
     ) {}
 
     private static final List<String> OFFICIAL_DOMAINS = List.of(
-            // Uzbekistan national / government / DTM / UZBMB / CEFR
             "my.gov.uz", "uzbmb.uz", "dtm.uz", "gov.uz", "edu.uz", "lex.uz", "uzedu.uz", "piima.uz",
-            // IELTS / English
             "ielts.org", "britishcouncil.org", "idp.com", "cambridgeenglish.org", "ieltsessentials.com",
-            "ets.org", "duolingo.com",
-            // SAT / AP
-            "collegeboard.org",
-            // IT & International courses/certifications
+            "ets.org", "duolingo.com", "collegeboard.org",
             "coursera.org", "credly.com", "udemy.com", "certiport.com", "microsoft.com",
             "google.com", "cloudskillsboost.google", "aws.amazon.com", "cisco.com", "oracle.com",
             "it-park.uz", "uzbekcoders.uz", "one-million.uz", "astral.uz", "edx.org", "udacity.com",
             "kaggle.com", "freecodecamp.org", "hackerrank.com", "codeforces.com", "github.com",
-            // Olympiads & Foreign languages
             "olympiad.uz", "goethe.de", "delfdalf.fr", "topik.go.kr", "jlpt.jp", "sergelitim.uz"
     );
 
@@ -85,8 +106,11 @@ public class CertificateForensicsService {
             "t.me", "telegram.me", "instagram.com", "tiktok.com", "youtube.com", "youtu.be", "vk.com"
     );
 
+    private static final Set<String> QR_MANDATORY_CATEGORIES = Set.of("CEFR", "IELTS", "SAT", "IT");
+
     private static final Map<String, String> EDITOR_SIGNATURES = new LinkedHashMap<>();
     static {
+        // Graphic editors
         EDITOR_SIGNATURES.put("adobe photoshop", "Adobe Photoshop");
         EDITOR_SIGNATURES.put("photoshop", "Adobe Photoshop");
         EDITOR_SIGNATURES.put("canva", "Canva");
@@ -103,6 +127,16 @@ public class CertificateForensicsService {
         EDITOR_SIGNATURES.put("capcut", "CapCut");
         EDITOR_SIGNATURES.put("affinity photo", "Affinity Photo");
         EDITOR_SIGNATURES.put("remove.bg", "Remove.bg");
+        // Online PDF editors frequently used to forge my.gov.uz / IELTS PDFs
+        EDITOR_SIGNATURES.put("sejda", "Sejda PDF Editor");
+        EDITOR_SIGNATURES.put("ilovepdf", "iLovePDF Editor");
+        EDITOR_SIGNATURES.put("smallpdf", "Smallpdf Editor");
+        EDITOR_SIGNATURES.put("pdfescape", "PDFescape Editor");
+        EDITOR_SIGNATURES.put("pdf24", "PDF24 Editor");
+        EDITOR_SIGNATURES.put("foxit phantompdf", "Foxit PDF Editor");
+        EDITOR_SIGNATURES.put("nitro pdf", "Nitro PDF Editor");
+        EDITOR_SIGNATURES.put("wps office", "WPS Office Editor");
+        // AI generators
         EDITOR_SIGNATURES.put("midjourney", "Midjourney AI");
         EDITOR_SIGNATURES.put("dall-e", "DALL-E AI");
         EDITOR_SIGNATURES.put("stable diffusion", "Stable Diffusion AI");
@@ -160,16 +194,23 @@ public class CertificateForensicsService {
     public ForensicReport analyzeCertificate(Certificate cert, List<Certificate> existingCerts, boolean allowNetworkCheck) {
         List<ForensicCheck> checks = new ArrayList<>();
         List<String> redFlagsUz = new ArrayList<>();
-        int score = 85;
+
+        // ZERO-TRUST SCORING: Starts at 0! Points must be EARNED by hard evidence,
+        // and any critical forgery signal imposes a strict hardScoreCap!
+        int earnedScore = 0;
+        int hardScoreCap = 100;
 
         File file = resolveUploadFile(cert.getFileUrl());
         if (file == null || !file.exists() || !file.isFile()) {
             checks.add(new ForensicCheck("FILE", "FAIL", "Fayl mavjudligi", "Sertifikat rasmi yoki PDF fayli biriktirilmagan"));
             redFlagsUz.add("Sertifikat fayli biriktirilmagan");
-            return buildReport(15, "", "", false, "", "MISSING", false, "", false, null, 0, 0, checks, redFlagsUz);
+            return buildReport(0, "", "", false, "", "MISSING", false, false, "", false, null,
+                    false, 0, false, "", 0, 0, checks, redFlagsUz);
         }
 
+        // ------------------------------------------------------------------
         // LAYER 1: Cryptographic SHA-256 Exact Duplicate Check
+        // ------------------------------------------------------------------
         String sha256 = computeSha256(file);
         boolean exactDup = false;
         Long dupId = null;
@@ -187,11 +228,12 @@ public class CertificateForensicsService {
             }
         }
         if (exactDup) {
-            score -= 40;
-            String msg = "Aynan bir xil fayl (SHA-256) bazada mavjud: ID #" + dupId + " — " + dupOwner;
-            checks.add(new ForensicCheck("SHA256", "FAIL", "1. Dublikat fayl (SHA-256)", msg));
+            hardScoreCap = Math.min(hardScoreCap, 15);
+            checks.add(new ForensicCheck("SHA256", "FAIL", "1. Dublikat fayl (SHA-256)",
+                    "Aynan bir xil fayl bazada mavjud: ID #" + dupId + " — " + dupOwner));
             redFlagsUz.add("Dublikat fayl (ID #" + dupId + " bilan aynan bir xil)");
         } else {
+            earnedScore += 10;
             checks.add(new ForensicCheck("SHA256", "PASS", "1. Dublikat fayl (SHA-256)", "Noyob fayl — bazada aynan nusxasi yo'q"));
         }
 
@@ -201,7 +243,9 @@ public class CertificateForensicsService {
             try { img = ImageIO.read(file); } catch (Exception ignored) {}
         }
 
-        // LAYER 2: Perceptual 64-bit dHash Visual Similarity Check
+        // ------------------------------------------------------------------
+        // LAYER 2: Perceptual 64-bit dHash Visual Near-Duplicate Check
+        // ------------------------------------------------------------------
         String phash = img != null ? computeDHash(img) : "";
         boolean nearDup = false;
         if (!exactDup && !phash.isEmpty() && existingCerts != null) {
@@ -223,31 +267,53 @@ public class CertificateForensicsService {
                 int similarityPct = (int) Math.round(((64.0 - bestDist) / 64.0) * 100.0);
                 dupOwner = (bestMatch.getStudentName() != null ? bestMatch.getStudentName() : "Boshqa o'quvchi")
                         + (bestMatch.getClassCode() != null ? " (" + bestMatch.getClassCode() + ")" : "");
-                score -= 30;
-                String msg = "Vizual o'xshashlik " + similarityPct + "% (ID #" + dupId + " — " + dupOwner + "). Boshqa o'quvchi sertifikatidan tahrirlangan bo'lishi mumkin!";
-                checks.add(new ForensicCheck("PHASH", "FAIL", "2. Vizual nusxa (Perceptual dHash)", msg));
+                hardScoreCap = Math.min(hardScoreCap, 15);
+                checks.add(new ForensicCheck("PHASH", "FAIL", "2. Vizual nusxa (Perceptual dHash)",
+                        "Vizual o'xshashlik " + similarityPct + "% (ID #" + dupId + " — " + dupOwner + "). Boshqa o'quvchi sertifikatidan nusxa/skrinshot!"));
                 redFlagsUz.add("Boshqa sertifikatga " + similarityPct + "% o'xshash (ID #" + dupId + ")");
             }
         }
         if (!nearDup) {
+            earnedScore += 10;
             checks.add(new ForensicCheck("PHASH", img != null ? "PASS" : "INFO", "2. Vizual nusxa (Perceptual dHash)",
-                    img != null ? "Boshqa sertifikatlar bilan vizual takrorlanish topilmadi" : "PDF hujjat (vizual pHash faqat rasmlar uchun)"));
+                    img != null ? "Boshqa sertifikatlar bilan vizual takrorlanish topilmadi" : "PDF hujjat"));
         }
 
+        // ------------------------------------------------------------------
         // LAYER 3: EXIF / XMP / PNG / PDF Editor Metadata Forensics
-        String editorFound = detectEditorMetadata(file);
+        // ------------------------------------------------------------------
+        String editorFound = detectEditorMetadata(file, isPdf);
         boolean editorDetected = !editorFound.isEmpty();
         if (editorDetected) {
-            score -= 35;
-            checks.add(new ForensicCheck("METADATA", "FAIL", "3. Grafik muharrir (Metadata)",
-                    "Fayl ichida tahrirlovchi dastur izi topildi: " + editorFound + " — sertifikat tahrirlangan bo'lishi mumkin!"));
-            redFlagsUz.add("Grafik muharrir izi aniqlandi (" + editorFound + ")");
+            hardScoreCap = Math.min(hardScoreCap, 25);
+            checks.add(new ForensicCheck("METADATA", "FAIL", "3. Grafik / PDF muharrir (Metadata)",
+                    "Fayl ichida tahrirlovchi dastur izi topildi: " + editorFound + " — sertifikat tahrirlangan!"));
+            redFlagsUz.add("Tahrirlovchi dastur izi aniqlandi (" + editorFound + ")");
         } else {
-            checks.add(new ForensicCheck("METADATA", "PASS", "3. Grafik muharrir (Metadata)",
-                    "Photoshop, Canva, PicsArt kabi tahrirlovchi dastur izlari aniqlanmadi"));
+            earnedScore += 10;
+            checks.add(new ForensicCheck("METADATA", "PASS", "3. Grafik / PDF muharrir (Metadata)",
+                    "Photoshop, Canva, PicsArt, Sejda, iLovePDF izlari aniqlanmadi"));
         }
 
-        // LAYER 4: Error Level Analysis (ELA) — Pixel Tampering Detection
+        // ------------------------------------------------------------------
+        // LAYER 4: Whiteout / Smudge / Brush Erasure Detector (Telegram-Proof!)
+        // ------------------------------------------------------------------
+        WhiteoutAnalysis whiteout = img != null ? detectWhiteoutSmudges(img) : new WhiteoutAnalysis(false, 0, 0, List.of());
+        if (whiteout.detected()) {
+            hardScoreCap = Math.min(hardScoreCap, 30);
+            checks.add(new ForensicCheck("WHITEOUT", "FAIL", "4. Bo'yash / Замазка (Smudge) tahlili",
+                    "Hujjat ichida " + whiteout.regionCount() + " ta sun'iy tekis bo'yalgan/o'chirilgan soha (" + whiteout.suspiciousTileCount()
+                            + " blok) aniqlandi! «🖌️ Замазка xaritasi» tugmasi orqali qizil belgilangan joylarni ko'ring!"));
+            redFlagsUz.add("Sertifikatda sun'iy bo'yalgan/o'chirilgan (замазка) sohalar aniqlandi");
+        } else {
+            earnedScore += 10;
+            checks.add(new ForensicCheck("WHITEOUT", img != null ? "PASS" : "INFO", "4. Bo'yash / Замазка (Smudge) tahlili",
+                    img != null ? "Sun'iy oq bo'yash (замазка) yoki o'chirilgan sohalar aniqlanmadi" : "PDF hujjat"));
+        }
+
+        // ------------------------------------------------------------------
+        // LAYER 5: Error Level Analysis (ELA) — Pixel Compression Tampering
+        // ------------------------------------------------------------------
         double elaMax = 0.0;
         double elaSpike = 0.0;
         if (img != null) {
@@ -255,89 +321,487 @@ public class CertificateForensicsService {
             elaMax = Math.round(elaMetrics[0] * 10.0) / 10.0;
             elaSpike = Math.round(elaMetrics[1] * 10.0) / 10.0;
             if (elaMax >= 16.0 && elaSpike >= 4.5) {
-                score -= 22;
-                checks.add(new ForensicCheck("ELA", "FAIL", "4. Piksellar tahlili (ELA)",
-                        "Yuqori mahalliy tahrirlash anomaliyasi aniqlandi (max=" + elaMax + ", koeffitsiyent=" + elaSpike + "x) — matn yoki ball ustidan yozilgan bo'lishi mumkin. ELA xaritasini ochib ko'ring!"));
+                hardScoreCap = Math.min(hardScoreCap, 35);
+                checks.add(new ForensicCheck("ELA", "FAIL", "5. Piksellar siqilishi (ELA)",
+                        "Mahalliy tahrirlash anomaliyasi (max=" + elaMax + ", " + elaSpike + "x) — matn yoki ball ustidan yozilgan bo'lishi mumkin!"));
                 redFlagsUz.add("ELA piksel tahrirlash anomaliyasi yuqori (" + elaSpike + "x)");
             } else if (elaMax >= 11.0 && elaSpike >= 3.4) {
-                score -= 10;
-                checks.add(new ForensicCheck("ELA", "WARN", "4. Piksellar tahlili (ELA)",
-                        "O'rtacha mahalliy siqilish farqi kuzatildi (max=" + elaMax + ", " + elaSpike + "x) — ELA xaritasini ko'zdan kechiring"));
+                earnedScore += 2;
+                checks.add(new ForensicCheck("ELA", "WARN", "5. Piksellar siqilishi (ELA)",
+                        "O'rtacha mahalliy siqilish farqi (max=" + elaMax + ", " + elaSpike + "x) — ELA xaritasini tekshiring"));
             } else {
-                checks.add(new ForensicCheck("ELA", "PASS", "4. Piksellar tahlili (ELA)",
+                earnedScore += 5;
+                checks.add(new ForensicCheck("ELA", "PASS", "5. Piksellar siqilishi (ELA)",
                         "Piksellar siqilish darajasi tabiiy va bir tekis (max=" + elaMax + ", " + elaSpike + "x)"));
             }
         } else {
-            checks.add(new ForensicCheck("ELA", "INFO", "4. Piksellar tahlili (ELA)", "PDF fayl — piksel ELA tahlili rasmlarga qo'llaniladi"));
+            earnedScore += 5;
+            checks.add(new ForensicCheck("ELA", "INFO", "5. Piksellar siqilishi (ELA)", "PDF hujjat"));
         }
 
-        // LAYER 5: ZXing Multi-Pass QR Scan + Official Domain Whitelist
+        // ------------------------------------------------------------------
+        // LAYER 6: ZXing Multi-Pass QR Scan + Official Domain + QR REPLAY Attack!
+        // ------------------------------------------------------------------
         QrScannerService.QrScanResult qr = isPdf
                 ? new QrScannerService.QrScanResult(cert.isQrDetected(), cert.getQrContent() != null ? cert.getQrContent() : "")
                 : qrScannerService.scanFile(file);
         QrDomainClassification dom = classifyQrDomain(qr.detected() ? qr.content() : "");
-        if (!qr.detected()) {
-            score -= 30;
-            checks.add(new ForensicCheck("QR", "FAIL", "5. QR-kod va rasmiy domen",
-                    "Rasmda QR-kod topilmadi! Haqiqiy sertifikatlarda (CEFR/DTM/IELTS/IT) tekshirish QR-kodi bo'lishi kerak."));
-            redFlagsUz.add("QR-kod rasmda ko'rinmagan");
-        } else if ("OFFICIAL".equals(dom.status())) {
-            score += 12;
-            checks.add(new ForensicCheck("QR", "PASS", "5. QR-kod va rasmiy domen", dom.labelUz()));
-        } else if ("SUSPICIOUS".equals(dom.status())) {
-            score -= 30;
-            checks.add(new ForensicCheck("QR", "FAIL", "5. QR-kod va rasmiy domen", dom.labelUz() + " — soxta havola xavfi!"));
-            redFlagsUz.add("QR-kod shubhali havolaga olib boradi (" + dom.host() + ")");
-        } else if ("UNTRUSTED".equals(dom.status())) {
-            score -= 15;
-            checks.add(new ForensicCheck("QR", "WARN", "5. QR-kod va rasmiy domen", dom.labelUz() + " — rasmiy ro'yxatda yo'q, havolani ochib tekshiring"));
-        } else {
-            score -= 10;
-            checks.add(new ForensicCheck("QR", "WARN", "5. QR-kod va rasmiy domen", dom.labelUz()));
+
+        boolean qrReplay = false;
+        Long qrReplayId = null;
+        String qrReplayOwner = "";
+        if (qr.detected() && qr.content() != null && qr.content().length() >= 8 && existingCerts != null) {
+            String normQr = qr.content().trim().toLowerCase(Locale.ROOT);
+            for (Certificate other : existingCerts) {
+                if (cert.getId() != null && Objects.equals(cert.getId(), other.getId())) continue;
+                if (other.getQrContent() != null && other.getQrContent().trim().toLowerCase(Locale.ROOT).equals(normQr)) {
+                    qrReplay = true;
+                    qrReplayId = other.getId();
+                    qrReplayOwner = (other.getStudentName() != null ? other.getStudentName() : "Boshqa o'quvchi")
+                            + (other.getClassCode() != null ? " (" + other.getClassCode() + ")" : "");
+                    break;
+                }
+            }
         }
 
-        // LAYER 6: SSRF-Safe Live Official Verification URL Check
-        if (allowNetworkCheck && qr.detected() && "OFFICIAL".equals(dom.status())
+        String catUpper = cert.getCategory() != null ? cert.getCategory().trim().toUpperCase(Locale.ROOT) : "";
+        boolean qrMandatory = QR_MANDATORY_CATEGORIES.contains(catUpper);
+
+        if (qrReplay) {
+            hardScoreCap = Math.min(hardScoreCap, 10);
+            checks.add(new ForensicCheck("QR", "FAIL", "6. QR-kod va Takrorlanish (QR Replay)",
+                    "XAVFLI! Ushbu QR-kod allaqachon bazada boshqa sertifikatda ishlatilgan: ID #" + qrReplayId + " — " + qrReplayOwner + "! Boshqa birovning QR-kodi yopishtirilgan!"));
+            redFlagsUz.add("QR-kod takrorlangan (ID #" + qrReplayId + " bilan bir xil QR — qalbakilashtirish)");
+        } else if (!qr.detected()) {
+            if (qrMandatory) {
+                hardScoreCap = Math.min(hardScoreCap, 35);
+            } else {
+                hardScoreCap = Math.min(hardScoreCap, 55);
+            }
+            checks.add(new ForensicCheck("QR", "FAIL", "6. QR-kod va Rasmiy domen",
+                    "Rasmda QR-kod topilmadi! " + (qrMandatory ? catUpper + " sertifikatlarida tekshirish QR-kodi bo'lishi SHART — QR o'chirilgan yoki sertifikat soxta!" : "Qo'lda rasmiy tekshirish talab etiladi.")));
+            redFlagsUz.add("QR-kod rasmda ko'rinmagan");
+        } else if ("OFFICIAL".equals(dom.status())) {
+            earnedScore += 25;
+            checks.add(new ForensicCheck("QR", "PASS", "6. QR-kod va Rasmiy domen", "Noyob QR-kod • " + dom.labelUz()));
+        } else if ("SUSPICIOUS".equals(dom.status())) {
+            hardScoreCap = Math.min(hardScoreCap, 15);
+            checks.add(new ForensicCheck("QR", "FAIL", "6. QR-kod va Rasmiy domen", dom.labelUz() + " — soxta/qisqartirilgan havola!"));
+            redFlagsUz.add("QR-kod shubhali havolaga olib boradi (" + dom.host() + ")");
+        } else {
+            hardScoreCap = Math.min(hardScoreCap, 55);
+            checks.add(new ForensicCheck("QR", "WARN", "6. QR-kod va Rasmiy domen", dom.labelUz() + " — rasmiy ro'yxatda emas, qo'lda tekshiring"));
+        }
+
+        // ------------------------------------------------------------------
+        // LAYER 7: Offline OCR (Tesseract) / PDFBox Text Extraction & Claim Cross-Match!
+        // ------------------------------------------------------------------
+        String extractedText = isPdf ? extractPdfText(file) : runTesseractOcr(file);
+        TextCrossMatch ocrMatch = crossCheckTextAgainstClaim(extractedText, cert);
+        if (ocrMatch.ocrRan()) {
+            if (ocrMatch.scoreContradicted()) {
+                hardScoreCap = Math.min(hardScoreCap, 15);
+                checks.add(new ForensicCheck("OCR", "FAIL", "7. Hujjat matni tekshiruvi (OCR)",
+                        "DARAJA / BALL NOMUVOFIQLIGI! O'quvchi «" + safeStr(cert.getScore()) + "» kiritgan, lekin sertifikatning o'zida «"
+                                + ocrMatch.detectedScoreInText() + "» yozilgan!"));
+                redFlagsUz.add("Sertifikatdagi ball/daraja mos emas (kiritilgan: " + safeStr(cert.getScore()) + ", rasmda: " + ocrMatch.detectedScoreInText() + ")");
+            } else if (ocrMatch.nameMatched() && ocrMatch.scoreMatched()) {
+                earnedScore += 15;
+                checks.add(new ForensicCheck("OCR", "PASS", "7. Hujjat matni tekshiruvi (OCR)",
+                        "Rasmdan o'qilgan matnda o'quvchi ismi va natijasi («" + ocrMatch.detectedScoreInText() + "») to'liq tasdiqlandi!"));
+            } else if (ocrMatch.nameMatched()) {
+                earnedScore += 10;
+                checks.add(new ForensicCheck("OCR", "PASS", "7. Hujjat matni tekshiruvi (OCR)",
+                        "Rasmda o'quvchi F.I.SH. topildi; natijani vizual solishtiring"));
+            } else {
+                hardScoreCap = Math.min(hardScoreCap, 45);
+                checks.add(new ForensicCheck("OCR", "WARN", "7. Hujjat matni tekshiruvi (OCR)",
+                        "O'quvchi ismi («" + safeStr(cert.getStudentName()) + "») rasmdan o'qilgan matnda topilmadi — ism o'chirilgan, boshqa odamniki yoki rasm xira bo'lishi mumkin!"));
+                redFlagsUz.add("O'quvchi ismi sertifikat matnida topilmadi (OCR)");
+            }
+        } else {
+            earnedScore += 5;
+            checks.add(new ForensicCheck("OCR", "INFO", "7. Hujjat matni tekshiruvi (OCR)",
+                    "Matn ajratib olinmadi (rasm juda xira yoki OCR vaqtincha band) — F.I.SH. va ballni qo'lda solishtiring"));
+        }
+
+        // ------------------------------------------------------------------
+        // LAYER 8: SSRF-Safe Live Official Server Verification (HTML + Official PDF!)
+        // ------------------------------------------------------------------
+        if (allowNetworkCheck && qr.detected() && !qrReplay && "OFFICIAL".equals(dom.status())
                 && qr.content().toLowerCase(Locale.ROOT).startsWith("https://")) {
             ForensicCheck liveCheck = verifyOfficialUrlLive(qr.content(), cert);
             checks.add(liveCheck);
             if ("PASS".equals(liveCheck.status())) {
-                score += 8;
+                earnedScore += 15;
             } else if ("FAIL".equals(liveCheck.status())) {
-                score -= 35;
-                redFlagsUz.add("Rasmiy saytda sertifikat topilmadi (HTTP 404/yaroqsiz)");
+                hardScoreCap = Math.min(hardScoreCap, 10);
+                redFlagsUz.add("Rasmiy QR server tasdiqlamadi: " + liveCheck.detail());
+            } else {
+                earnedScore += 8;
             }
         } else {
-            String reason = !qr.detected()
-                    ? "QR-kod yo'qligi sababli jonli server tekshiruvi o'tkazilmadi"
-                    : ("OFFICIAL".equals(dom.status())
-                        ? "Rasmiy havola aniqlandi (jonli tekshirish tayyor)"
-                        : "Faqat rasmiy tasdiqlangan domenlar jonli tekshiriladi");
-            checks.add(new ForensicCheck("LIVE_URL", "INFO", "6. Jonli rasmiy baza tekshiruvi", reason));
+            String reason = qrReplay
+                    ? "QR-kod takrorlangani uchun jonli tekshiruv bloklandi"
+                    : (!qr.detected()
+                        ? "QR-kod yo'qligi sababli rasmiy bazadan tasdiqlab bo'lmadi"
+                        : ("OFFICIAL".equals(dom.status())
+                            ? "Rasmiy domen aniqlandi (jonli ulanish tayyor)"
+                            : "Faqat rasmiy tasdiqlangan domenlar jonli tekshiriladi"));
+            checks.add(new ForensicCheck("LIVE_URL", "INFO", "8. Jonli rasmiy baza tekshiruvi", reason));
         }
 
-        // LAYER 7: Resolution & Document Geometry Check
+        // ------------------------------------------------------------------
+        // LAYER 9: Resolution & Anti-Blur Quality Gate
+        // ------------------------------------------------------------------
         if (img != null) {
             int w = img.getWidth();
             int h = img.getHeight();
             int minDim = Math.min(w, h);
             if (minDim < 350) {
-                score -= 15;
-                checks.add(new ForensicCheck("QUALITY", "WARN", "7. Rasm sifati va o'lchami",
-                        "Juda past sifatli rasm (" + w + "×" + h + " px) — tahrir izlarini yashirish uchun kichraytirilgan bo'lishi mumkin"));
+                hardScoreCap = Math.min(hardScoreCap, 40);
+                checks.add(new ForensicCheck("QUALITY", "FAIL", "9. Rasm sifati va aniqligi",
+                        "Juda past sifat (" + w + "×" + h + " px) — tahrir izlari va QR-kodni yashirish uchun kichraytirilgan bo'lishi mumkin!"));
                 redFlagsUz.add("Rasm o'lchami juda past (" + w + "×" + h + " px)");
             } else {
-                checks.add(new ForensicCheck("QUALITY", "PASS", "7. Rasm sifati va o'lchami",
-                        "Tekshiruv uchun yetarli rasm aniqligi (" + w + "×" + h + " px)"));
+                checks.add(new ForensicCheck("QUALITY", "PASS", "9. Rasm sifati va aniqligi",
+                        "Sifat yetarli (" + w + "×" + h + " px)"));
             }
         } else {
             long kb = Math.max(1, file.length() / 1024);
-            checks.add(new ForensicCheck("QUALITY", "PASS", "7. Fayl hajmi va yaxlitligi", "Hujjat hajmi: " + kb + " KB"));
+            checks.add(new ForensicCheck("QUALITY", "PASS", "9. Hujjat yaxlitligi", "PDF fayl hajmi: " + kb + " KB"));
         }
 
-        int finalScore = Math.max(0, Math.min(100, score));
+        int finalScore = Math.max(0, Math.min(hardScoreCap, Math.min(100, earnedScore)));
         return buildReport(finalScore, sha256, phash, qr.detected(), qr.content(), dom.status(),
-                editorDetected, editorFound, exactDup || nearDup, dupId, elaMax, elaSpike, checks, redFlagsUz);
+                qrReplay, editorDetected, editorFound, exactDup || nearDup, dupId,
+                whiteout.detected(), whiteout.regionCount(), ocrMatch.scoreContradicted(),
+                ocrMatch.extractedSnippet(), elaMax, elaSpike, checks, redFlagsUz);
+    }
+
+    public TextCrossMatch crossCheckTextAgainstClaim(String rawText, Certificate cert) {
+        if (rawText == null || rawText.trim().length() < 12) {
+            return new TextCrossMatch(false, false, false, false, "", "");
+        }
+        String latinText = FuzzyMatcher.toUzbekLatinIfCyrillic(rawText);
+        String upper = latinText.toUpperCase(Locale.ROOT);
+        String snippet = latinText.replaceAll("\\s+", " ").trim();
+        if (snippet.length() > 300) snippet = snippet.substring(0, 300) + "...";
+
+        // 1. Name match (any surname/first-name token >= 4 chars with <=1 Levenshtein typo tolerance for OCR)
+        boolean nameMatched = false;
+        if (cert != null && cert.getStudentName() != null && !cert.getStudentName().isBlank()) {
+            String[] wordsInText = upper.replaceAll("[^A-Z0-9\\s]", " ").split("\\s+");
+            String[] studentTokens = FuzzyMatcher.toUzbekLatinIfCyrillic(cert.getStudentName())
+                    .toUpperCase(Locale.ROOT).replaceAll("[^A-Z\\s]", " ").split("\\s+");
+            LevenshteinDistance ld = LevenshteinDistance.getDefaultInstance();
+            for (String stTok : studentTokens) {
+                if (stTok.length() < 4) continue;
+                if (upper.contains(stTok)) {
+                    nameMatched = true;
+                    break;
+                }
+                for (String w : wordsInText) {
+                    if (Math.abs(w.length() - stTok.length()) <= 1 && w.length() >= 4) {
+                        Integer d = ld.apply(stTok, w);
+                        if (d != null && d <= 1) {
+                            nameMatched = true;
+                            break;
+                        }
+                    }
+                }
+                if (nameMatched) break;
+            }
+        }
+
+        // 2. Score / Level cross-check & contradiction detection!
+        String cat = cert != null && cert.getCategory() != null ? cert.getCategory().toUpperCase(Locale.ROOT) : "";
+        String claimedScore = cert != null && cert.getScore() != null ? cert.getScore().trim().toUpperCase(Locale.ROOT) : "";
+        String claimedTitle = cert != null && cert.getTitle() != null ? cert.getTitle().trim().toUpperCase(Locale.ROOT) : "";
+        String claimedCombined = claimedScore + " " + claimedTitle;
+
+        boolean scoreMatched = false;
+        boolean scoreContradicted = false;
+        String detectedScore = "";
+
+        if ("CEFR".equals(cat) || claimedCombined.matches(".*\\b(A1|A2|B1|B2|C1|C2)\\b.*")) {
+            Matcher claimM = Pattern.compile("\\b(A1|A2|B1|B2|C1|C2)\\b").matcher(claimedCombined);
+            String claimedLevel = claimM.find() ? claimM.group(1) : "";
+            Set<String> foundLevels = new LinkedHashSet<>();
+            Matcher textM = Pattern.compile("\\b(A1|A2|B1|B2|C1|C2)\\b").matcher(upper);
+            while (textM.find()) foundLevels.add(textM.group(1));
+
+            if (!foundLevels.isEmpty()) {
+                detectedScore = String.join("/", foundLevels);
+                if (!claimedLevel.isEmpty()) {
+                    if (foundLevels.contains(claimedLevel)) {
+                        scoreMatched = true;
+                        detectedScore = claimedLevel;
+                    } else {
+                        scoreContradicted = true;
+                        detectedScore = foundLevels.iterator().next();
+                    }
+                }
+            }
+        } else if ("IELTS".equals(cat)) {
+            Matcher claimM = Pattern.compile("\\b([4-9](?:\\.[05])?)\\b").matcher(claimedCombined);
+            String claimedBand = claimM.find() ? claimM.group(1) : "";
+            Set<String> foundBands = new LinkedHashSet<>();
+            Matcher textM = Pattern.compile("(?:OVERALL|BAND|SCORE)[^0-9]{0,20}([4-9](?:\\.[05])?)").matcher(upper);
+            while (textM.find()) foundBands.add(textM.group(1));
+            if (!claimedBand.isEmpty()) {
+                if (upper.contains(claimedBand)) {
+                    scoreMatched = true;
+                    detectedScore = claimedBand;
+                } else if (!foundBands.isEmpty()) {
+                    scoreContradicted = true;
+                    detectedScore = foundBands.iterator().next();
+                }
+            }
+        } else if ("SAT".equals(cat)) {
+            Matcher claimM = Pattern.compile("\\b(1[0-6]\\d0|[4-9]\\d0)\\b").matcher(claimedCombined);
+            String claimedSat = claimM.find() ? claimM.group(1) : "";
+            if (!claimedSat.isEmpty() && upper.contains(claimedSat)) {
+                scoreMatched = true;
+                detectedScore = claimedSat;
+            }
+        } else if (!claimedScore.isEmpty() && !"-".equals(claimedScore) && claimedScore.length() >= 2) {
+            if (upper.contains(claimedScore)) {
+                scoreMatched = true;
+                detectedScore = claimedScore;
+            }
+        }
+
+        return new TextCrossMatch(true, nameMatched, scoreMatched, scoreContradicted, detectedScore, snippet);
+    }
+
+    /**
+     * Detects amateur whiteout / flat brush smudging painted over natural textured/off-white document backgrounds.
+     * Works even AFTER Telegram strips EXIF and recompresses JPEG!
+     */
+    public WhiteoutAnalysis detectWhiteoutSmudges(BufferedImage src) {
+        try {
+            int w = src.getWidth();
+            int h = src.getHeight();
+            if (w < 240 || h < 240) return new WhiteoutAnalysis(false, 0, 0, List.of());
+
+            // Resize to standard analysis width (~800px) for consistent tile geometry
+            BufferedImage img = src;
+            double scale = 1.0;
+            if (w > 900 || h > 1200) {
+                scale = Math.min(900.0 / w, 1200.0 / h);
+                int nw = Math.max(240, (int) (w * scale));
+                int nh = Math.max(240, (int) (h * scale));
+                img = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
+                Graphics2D g = img.createGraphics();
+                g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+                g.drawImage(src, 0, 0, nw, nh, null);
+                g.dispose();
+            }
+
+            int iw = img.getWidth();
+            int ih = img.getHeight();
+            int tile = 24;
+            int cols = iw / tile;
+            int rows = ih / tile;
+            if (cols < 6 || rows < 6) return new WhiteoutAnalysis(false, 0, 0, List.of());
+
+            double[][] lumMean = new double[rows][cols];
+            double[][] lumStd = new double[rows][cols];
+            double[][] chromaDelta = new double[rows][cols]; // max(R,G,B) - min(R,G,B)
+
+            List<Double> interiorPaperLums = new ArrayList<>();
+            List<Double> interiorPaperStds = new ArrayList<>();
+            List<Double> interiorPaperChromas = new ArrayList<>();
+
+            int cMin = Math.max(1, (int) (cols * 0.12));
+            int cMax = Math.min(cols - 2, (int) (cols * 0.88));
+            int rMin = Math.max(1, (int) (rows * 0.12));
+            int rMax = Math.min(rows - 2, (int) (rows * 0.88));
+
+            for (int r = 0; r < rows; r++) {
+                for (int c = 0; c < cols; c++) {
+                    int x0 = c * tile;
+                    int y0 = r * tile;
+                    double sumL = 0, sumL2 = 0, sumCh = 0;
+                    int cnt = 0;
+                    for (int y = y0; y < y0 + tile; y += 2) {
+                        for (int x = x0; x < x0 + tile; x += 2) {
+                            int rgb = img.getRGB(x, y);
+                            int R = (rgb >> 16) & 0xFF;
+                            int G = (rgb >> 8) & 0xFF;
+                            int B = rgb & 0xFF;
+                            double L = 0.299 * R + 0.587 * G + 0.114 * B;
+                            int mx = Math.max(R, Math.max(G, B));
+                            int mn = Math.min(R, Math.min(G, B));
+                            sumL += L;
+                            sumL2 += L * L;
+                            sumCh += (mx - mn);
+                            cnt++;
+                        }
+                    }
+                    double mean = sumL / cnt;
+                    double var = Math.max(0.0, (sumL2 / cnt) - mean * mean);
+                    lumMean[r][c] = mean;
+                    lumStd[r][c] = Math.sqrt(var);
+                    chromaDelta[r][c] = sumCh / cnt;
+
+                    if (r >= rMin && r <= rMax && c >= cMin && c <= cMax && mean > 190 && lumStd[r][c] < 18) {
+                        interiorPaperLums.add(mean);
+                        interiorPaperStds.add(lumStd[r][c]);
+                        interiorPaperChromas.add(chromaDelta[r][c]);
+                    }
+                }
+            }
+
+            if (interiorPaperLums.size() < 12) return new WhiteoutAnalysis(false, 0, 0, List.of());
+            Collections.sort(interiorPaperLums);
+            Collections.sort(interiorPaperStds);
+            Collections.sort(interiorPaperChromas);
+            double bgLum = interiorPaperLums.get(interiorPaperLums.size() / 2);
+            double bgStd = interiorPaperStds.get(interiorPaperStds.size() / 2);
+            double bgChroma = interiorPaperChromas.get(interiorPaperChromas.size() / 2);
+
+            boolean[][] flagged = new boolean[rows][cols];
+            int flaggedCount = 0;
+
+            for (int r = rMin; r <= rMax; r++) {
+                for (int c = cMin; c <= cMax; c++) {
+                    double m = lumMean[r][c];
+                    double s = lumStd[r][c];
+                    double ch = chromaDelta[r][c];
+
+                    // Signal A: Pure flat whiteout brush (#FCFCFC-#FFFFFF) painted onto natural off-white/cream/grainy paper
+                    boolean pureWhiteBrush = (m >= 251.5 && s < 1.35) && ((m - bgLum >= 5.5) || (bgChroma >= 5.0 && ch <= 1.2) || (bgStd >= 2.0 && s < 0.7));
+
+                    // Signal B: Artificial zero-noise flat smudge patch inside a noisy/scanned photo (bgStd >= 2.4)
+                    boolean flatEraserPatch = (bgStd >= 2.4 && s < 0.45 && m > 180);
+
+                    if (pureWhiteBrush || flatEraserPatch) {
+                        flagged[r][c] = true;
+                        flaggedCount++;
+                    }
+                }
+            }
+
+            // Connected component clustering (ignore tiny isolated 1-2 tile specs; require >= 4 contiguous tiles)
+            boolean[][] visited = new boolean[rows][cols];
+            List<TamperRegion> regions = new ArrayList<>();
+            int validSuspiciousTiles = 0;
+
+            for (int r = rMin; r <= rMax; r++) {
+                for (int c = cMin; c <= cMax; c++) {
+                    if (!flagged[r][c] || visited[r][c]) continue;
+                    Queue<int[]> q = new ArrayDeque<>();
+                    q.add(new int[]{r, c});
+                    visited[r][c] = true;
+                    int minR = r, maxR = r, minC = c, maxC = c, size = 0;
+
+                    while (!q.isEmpty()) {
+                        int[] cur = q.poll();
+                        size++;
+                        minR = Math.min(minR, cur[0]);
+                        maxR = Math.max(maxR, cur[0]);
+                        minC = Math.min(minC, cur[1]);
+                        maxC = Math.max(maxC, cur[1]);
+                        int[][] dirs = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+                        for (int[] d : dirs) {
+                            int nr = cur[0] + d[0], nc = cur[1] + d[1];
+                            if (nr >= rMin && nr <= rMax && nc >= cMin && nc <= cMax && flagged[nr][nc] && !visited[nr][nc]) {
+                                visited[nr][nc] = true;
+                                q.add(new int[]{nr, nc});
+                            }
+                        }
+                    }
+
+                    // A real whiteout/smudge covers >= 4 tiles (~2300 px^2) AND less than 55% of the interior (not a blank white page!)
+                    int interiorTotal = (rMax - rMin + 1) * (cMax - cMin + 1);
+                    if (size >= 4 && size < interiorTotal * 0.55) {
+                        validSuspiciousTiles += size;
+                        regions.add(new TamperRegion(
+                                (int) (minC * tile / scale),
+                                (int) (minR * tile / scale),
+                                (int) ((maxC - minC + 1) * tile / scale),
+                                (int) ((maxR - minR + 1) * tile / scale),
+                                "Sun'iy bo'yalgan / o'chirilgan soha (Замазка)"
+                        ));
+                    }
+                }
+            }
+
+            return new WhiteoutAnalysis(!regions.isEmpty(), validSuspiciousTiles, regions.size(), regions);
+        } catch (Exception e) {
+            return new WhiteoutAnalysis(false, 0, 0, List.of());
+        }
+    }
+
+    public byte[] generateTamperMaskPng(String fileUrl) {
+        File file = resolveUploadFile(fileUrl);
+        if (file == null || !file.exists()) return null;
+        try {
+            BufferedImage orig = ImageIO.read(file);
+            if (orig == null) return null;
+
+            WhiteoutAnalysis wa = detectWhiteoutSmudges(orig);
+
+            int w = orig.getWidth();
+            int h = orig.getHeight();
+            double scale = 1.0;
+            if (w > 900 || h > 1100) {
+                scale = Math.min(900.0 / w, 1100.0 / h);
+            }
+            int nw = Math.max(120, (int) (w * scale));
+            int nh = Math.max(120, (int) (h * scale));
+
+            BufferedImage out = new BufferedImage(nw, nh, BufferedImage.TYPE_INT_RGB);
+            Graphics2D g = out.createGraphics();
+            g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            g.drawImage(orig, 0, 0, nw, nh, null);
+
+            // Subtle dark overlay so crimson highlights pop dramatically
+            g.setColor(new Color(8, 12, 24, 95));
+            g.fillRect(0, 0, nw, nh);
+
+            if (wa.detected()) {
+                for (int i = 0; i < wa.regions().size(); i++) {
+                    TamperRegion r = wa.regions().get(i);
+                    int rx = (int) (r.x() * scale);
+                    int ry = (int) (r.y() * scale);
+                    int rw = Math.max(20, (int) (r.w() * scale));
+                    int rh = Math.max(20, (int) (r.h() * scale));
+
+                    g.setColor(new Color(244, 63, 94, 120));
+                    g.fillRect(rx, ry, rw, rh);
+                    g.setColor(new Color(255, 220, 60));
+                    g.setStroke(new BasicStroke(3.0f));
+                    g.drawRect(rx, ry, rw, rh);
+
+                    String tag = "ZAMAZKA #" + (i + 1);
+                    g.setFont(new Font("SansSerif", Font.BOLD, 13));
+                    FontMetrics fm = g.getFontMetrics();
+                    int tw = fm.stringWidth(tag) + 10;
+                    int ty = Math.max(20, ry - 4);
+                    g.setColor(new Color(220, 38, 38));
+                    g.fillRect(rx, ty - 16, tw, 20);
+                    g.setColor(Color.WHITE);
+                    g.drawString(tag, rx + 5, ty - 2);
+                }
+            } else {
+                // Clean green verification banner at top
+                g.setColor(new Color(16, 185, 129, 210));
+                g.fillRoundRect(16, 16, Math.min(nw - 32, 420), 34, 12, 12);
+                g.setColor(Color.WHITE);
+                g.setFont(new Font("SansSerif", Font.BOLD, 14));
+                g.drawString("OK: Sun'iy oq bo'yash (zamazka) aniqlanmadi", 28, 38);
+            }
+            g.dispose();
+
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            ImageIO.write(out, "png", baos);
+            return baos.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     public void applyReportToCertificate(Certificate c, ForensicReport rep) {
@@ -359,7 +823,6 @@ public class CertificateForensicsService {
             BufferedImage orig = ImageIO.read(file);
             if (orig == null) return null;
 
-            // Cap heatmap dimension to 900px max for fast crisp rendering
             int w = orig.getWidth();
             int h = orig.getHeight();
             if (w > 900 || h > 900) {
@@ -395,7 +858,6 @@ public class CertificateForensicsService {
                     int dg = Math.abs(((c1 >> 8) & 0xFF) - ((c2 >> 8) & 0xFF));
                     int db = Math.abs((c1 & 0xFF) - (c2 & 0xFF));
                     double diff = (dr + dg + db) / 3.0;
-                    // Amplify x12 for thermal visual contrast
                     int intensity = (int) Math.min(255, Math.round(diff * 12.0));
                     heatmap.setRGB(x, y, thermalColor(intensity));
                 }
@@ -409,8 +871,122 @@ public class CertificateForensicsService {
         }
     }
 
+    private String runTesseractOcr(File file) {
+        try {
+            String out = execTesseract(file, "eng+uzb+rus");
+            if (out != null && !out.isBlank()) return out;
+            return execTesseract(file, "eng");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String execTesseract(File file, String langs) {
+        try {
+            ProcessBuilder pb = new ProcessBuilder("tesseract", file.getAbsolutePath(), "stdout", "-l", langs, "--psm", "6");
+            pb.redirectErrorStream(false);
+            Process p = pb.start();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            try (InputStream is = p.getInputStream()) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = is.read(buf)) > 0 && baos.size() < 64 * 1024) {
+                    baos.write(buf, 0, n);
+                }
+            }
+            boolean finished = p.waitFor(8, TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                return "";
+            }
+            if (p.exitValue() == 0) {
+                return baos.toString(StandardCharsets.UTF_8);
+            }
+            return "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String extractPdfText(File file) {
+        try (PDDocument doc = Loader.loadPDF(file)) {
+            PDFTextStripper stripper = new PDFTextStripper();
+            stripper.setEndPage(3);
+            return stripper.getText(doc);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private String extractPdfTextFromBytes(byte[] bytes) {
+        try (PDDocument doc = Loader.loadPDF(bytes)) {
+            PDFTextStripper stripper = new PDFTextStripper();
+            stripper.setEndPage(3);
+            return stripper.getText(doc);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private ForensicCheck verifyOfficialUrlLive(String url, Certificate cert) {
+        try {
+            URI uri = URI.create(url.trim());
+            String host = uri.getHost();
+            if (host == null || !isPublicSafeHost(host)) {
+                return new ForensicCheck("LIVE_URL", "WARN", "8. Jonli rasmiy baza tekshiruvi",
+                        "Xavfsizlik filtri tufayli manzilga avtomatik ulanilmadi");
+            }
+            HttpRequest req = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(5))
+                    .header("User-Agent", "Mozilla/5.0 (compatible; SergeliTIM-Verifier/2.2)")
+                    .GET()
+                    .build();
+            HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            int code = resp.statusCode();
+            if (code == 404 || code == 410) {
+                return new ForensicCheck("LIVE_URL", "FAIL", "8. Jonli rasmiy baza tekshiruvi",
+                        "Rasmiy server HTTP " + code + " qaytardi — ushbu havola bo'yicha sertifikat bazada mavjud emas!");
+            }
+            if (code >= 200 && code < 400) {
+                byte[] bytes = resp.body() != null ? resp.body() : new byte[0];
+                String contentType = resp.headers().firstValue("content-type").orElse("").toLowerCase(Locale.ROOT);
+                boolean isOfficialPdf = contentType.contains("application/pdf")
+                        || (bytes.length > 4 && bytes[0] == '%' && bytes[1] == 'P' && bytes[2] == 'D' && bytes[3] == 'F');
+
+                String officialText;
+                if (isOfficialPdf) {
+                    officialText = extractPdfTextFromBytes(bytes);
+                } else {
+                    int len = Math.min(bytes.length, 256 * 1024);
+                    officialText = new String(bytes, 0, len, StandardCharsets.UTF_8);
+                }
+
+                TextCrossMatch match = crossCheckTextAgainstClaim(officialText, cert);
+                if (match.scoreContradicted()) {
+                    return new ForensicCheck("LIVE_URL", "FAIL", "8. Jonli rasmiy baza tekshiruvi",
+                            "QALBAKILASHTIRILGAN! Rasmiy server hujjatida natija «" + match.detectedScoreInText()
+                                    + "», o'quvchi esa «" + safeStr(cert.getScore()) + "» deb ko'rsatgan!");
+                }
+                if (match.nameMatched() && match.scoreMatched()) {
+                    return new ForensicCheck("LIVE_URL", "PASS", "8. Jonli rasmiy baza tekshiruvi",
+                            "Rasmiy server (" + (isOfficialPdf ? "PDF" : "HTTP " + code) + ") 100% tasdiqladi: o'quvchi ismi va natijasi («" + match.detectedScoreInText() + "») rasmiy bazada mos keldi!");
+                }
+                if (match.nameMatched()) {
+                    return new ForensicCheck("LIVE_URL", "PASS", "8. Jonli rasmiy baza tekshiruvi",
+                            "Rasmiy server (" + (isOfficialPdf ? "PDF" : "HTTP " + code) + ") o'quvchi ismini tasdiqladi!");
+                }
+                return new ForensicCheck("LIVE_URL", "INFO", "8. Jonli rasmiy baza tekshiruvi",
+                        "Rasmiy havola faol (HTTP " + code + "), dinamik/CAPTCHA sahifa — tugma orqali ochib solishtiring");
+            }
+            return new ForensicCheck("LIVE_URL", "INFO", "8. Jonli rasmiy baza tekshiruvi",
+                    "Rasmiy server HTTP " + code + " qaytardi — havolani brauzerda tekshiring");
+        } catch (Exception e) {
+            return new ForensicCheck("LIVE_URL", "INFO", "8. Jonli rasmiy baza tekshiruvi",
+                    "Rasmiy serverga tezkor ulanib bo'lmadi — havolani qo'lda ochib tekshiring");
+        }
+    }
+
     private int thermalColor(int v) {
-        // Dark indigo (0) -> Cyan/Blue (85) -> Amber/Orange (170) -> Bright White-Red (255)
         int r, g, b;
         if (v < 64) {
             r = (int) (v * 0.4);
@@ -432,8 +1008,10 @@ public class CertificateForensicsService {
 
     private ForensicReport buildReport(int score, String sha256, String phash,
                                        boolean qrDetected, String qrContent, String qrDomStatus,
-                                       boolean editorDetected, String editorName,
+                                       boolean qrReplay, boolean editorDetected, String editorName,
                                        boolean dupDetected, Long dupId,
+                                       boolean whiteoutDetected, int whiteoutRegions,
+                                       boolean ocrScoreContradicted, String ocrSnippet,
                                        double elaMax, double elaSpike,
                                        List<ForensicCheck> checks, List<String> redFlagsUz) {
         String verdict;
@@ -443,7 +1021,7 @@ public class CertificateForensicsService {
 
         String summaryUz;
         if (redFlagsUz.isEmpty()) {
-            summaryUz = "Barcha 7 bosqichli tekshiruv muvaffaqiyatli o'tdi — soxtalashtirish belgilari aniqlanmadi.";
+            summaryUz = "Zero-Trust tekshiruvdan o'tdi (" + score + "%): soxtalashtirish belgilari aniqlanmadi.";
         } else {
             summaryUz = String.join("; ", redFlagsUz) + ".";
         }
@@ -454,63 +1032,13 @@ public class CertificateForensicsService {
         } catch (Exception ignored) {}
 
         return new ForensicReport(score, verdict, summaryUz, sha256, phash,
-                qrDetected, qrContent, qrDomStatus, editorDetected, editorName,
-                dupDetected, dupId, elaMax, elaSpike, checks, json);
+                qrDetected, qrContent, qrDomStatus, qrReplay, editorDetected, editorName,
+                dupDetected, dupId, whiteoutDetected, whiteoutRegions, ocrScoreContradicted,
+                ocrSnippet, elaMax, elaSpike, checks, json);
     }
 
-    private ForensicCheck verifyOfficialUrlLive(String url, Certificate cert) {
-        try {
-            URI uri = URI.create(url.trim());
-            String host = uri.getHost();
-            if (host == null || !isPublicSafeHost(host)) {
-                return new ForensicCheck("LIVE_URL", "WARN", "6. Jonli rasmiy baza tekshiruvi",
-                        "Xavfsizlik filtri tufayli manzilga avtomatik ulanilmadi");
-            }
-            HttpRequest req = HttpRequest.newBuilder(uri)
-                    .timeout(Duration.ofSeconds(4))
-                    .header("User-Agent", "Mozilla/5.0 (compatible; SergeliTIM-Verifier/2.1)")
-                    .GET()
-                    .build();
-            HttpResponse<byte[]> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofByteArray());
-            int code = resp.statusCode();
-            if (code == 404 || code == 410) {
-                return new ForensicCheck("LIVE_URL", "FAIL", "6. Jonli rasmiy baza tekshiruvi",
-                        "Rasmiy server HTTP " + code + " qaytardi — ushbu havola bo'yicha sertifikat topilmadi!");
-            }
-            if (code >= 200 && code < 400) {
-                byte[] bytes = resp.body() != null ? resp.body() : new byte[0];
-                int len = Math.min(bytes.length, 256 * 1024);
-                String bodyLower = new String(bytes, 0, len, StandardCharsets.UTF_8).toLowerCase(Locale.ROOT);
-                boolean nameHit = false;
-                if (cert.getStudentName() != null) {
-                    for (String tok : cert.getStudentName().toLowerCase(Locale.ROOT).split("\\s+")) {
-                        if (tok.length() >= 4 && bodyLower.contains(tok)) {
-                            nameHit = true;
-                            break;
-                        }
-                    }
-                }
-                boolean scoreHit = cert.getScore() != null && cert.getScore().length() >= 2
-                        && !"-".equals(cert.getScore())
-                        && bodyLower.contains(cert.getScore().toLowerCase(Locale.ROOT));
-
-                if (nameHit && scoreHit) {
-                    return new ForensicCheck("LIVE_URL", "PASS", "6. Jonli rasmiy baza tekshiruvi",
-                            "Rasmiy sayt tasdiqladi (HTTP " + code + "): o'quvchi ismi va natijasi rasmiy sahifada topildi!");
-                } else if (nameHit) {
-                    return new ForensicCheck("LIVE_URL", "PASS", "6. Jonli rasmiy baza tekshiruvi",
-                            "Rasmiy sayt tasdiqladi (HTTP " + code + "): o'quvchi ismi rasmiy sahifada mos keldi!");
-                } else {
-                    return new ForensicCheck("LIVE_URL", "INFO", "6. Jonli rasmiy baza tekshiruvi",
-                            "Rasmiy havola faol (HTTP " + code + "), lekin dinamik sahifa — tugma orqali ochib solishtiring");
-                }
-            }
-            return new ForensicCheck("LIVE_URL", "INFO", "6. Jonli rasmiy baza tekshiruvi",
-                    "Rasmiy server HTTP " + code + " qaytardi — havolani brauzerda tekshiring");
-        } catch (Exception e) {
-            return new ForensicCheck("LIVE_URL", "INFO", "6. Jonli rasmiy baza tekshiruvi",
-                    "Rasmiy serverga tezkor ulanib bo'lmadi — havolani qo'lda ochib tekshiring");
-        }
+    private String safeStr(String s) {
+        return s != null && !s.isBlank() ? s.trim() : "-";
     }
 
     private boolean isPublicSafeHost(String host) {
@@ -547,7 +1075,6 @@ public class CertificateForensicsService {
     }
 
     private String computeDHash(BufferedImage src) {
-        // 9x8 grayscale difference hash -> 64 bits -> 16 hex chars
         BufferedImage small = new BufferedImage(9, 8, BufferedImage.TYPE_BYTE_GRAY);
         Graphics2D g = small.createGraphics();
         g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
@@ -560,9 +1087,7 @@ public class CertificateForensicsService {
             for (int x = 0; x < 8; x++) {
                 int left = small.getRaster().getSample(x, y, 0);
                 int right = small.getRaster().getSample(x + 1, y, 0);
-                if (left > right) {
-                    hash |= (1L << bit);
-                }
+                if (left > right) hash |= (1L << bit);
                 bit++;
             }
         }
@@ -579,7 +1104,18 @@ public class CertificateForensicsService {
         }
     }
 
-    private String detectEditorMetadata(File file) {
+    private String detectEditorMetadata(File file, boolean isPdf) {
+        StringBuilder meta = new StringBuilder();
+        if (isPdf) {
+            try (PDDocument doc = Loader.loadPDF(file)) {
+                PDDocumentInformation info = doc.getDocumentInformation();
+                if (info != null) {
+                    if (info.getProducer() != null) meta.append(info.getProducer()).append("\n");
+                    if (info.getCreator() != null) meta.append(info.getCreator()).append("\n");
+                    if (info.getAuthor() != null) meta.append(info.getAuthor()).append("\n");
+                }
+            } catch (Exception ignored) {}
+        }
         try {
             long size = file.length();
             byte[] head;
@@ -595,8 +1131,9 @@ public class CertificateForensicsService {
                     raf.readFully(tail);
                 }
             }
-            String combined = (new String(head, StandardCharsets.ISO_8859_1)
-                    + "\n" + new String(tail, StandardCharsets.ISO_8859_1)).toLowerCase(Locale.ROOT);
+            meta.append(new String(head, StandardCharsets.ISO_8859_1)).append("\n");
+            meta.append(new String(tail, StandardCharsets.ISO_8859_1));
+            String combined = meta.toString().toLowerCase(Locale.ROOT);
             for (Map.Entry<String, String> e : EDITOR_SIGNATURES.entrySet()) {
                 if (combined.contains(e.getKey())) {
                     return e.getValue();

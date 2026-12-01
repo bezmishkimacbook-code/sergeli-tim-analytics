@@ -315,6 +315,22 @@ public class ApiController {
                 .body(png);
     }
 
+    @GetMapping("/certificates/{id}/tamper-mask")
+    public ResponseEntity<byte[]> getCertificateTamperMask(@PathVariable Long id) {
+        Certificate existing = certificateService.getCertificateById(id);
+        if (existing == null || existing.getFileUrl() == null || existing.getFileUrl().isBlank()) {
+            return ResponseEntity.notFound().build();
+        }
+        byte[] png = forensicsService.generateTamperMaskPng(existing.getFileUrl());
+        if (png == null || png.length == 0) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok()
+                .contentType(MediaType.IMAGE_PNG)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .body(png);
+    }
+
     @PostMapping("/certificates/{id}/review")
     public ResponseEntity<?> reviewCertificate(@PathVariable Long id, @RequestBody Map<String, Object> body) {
         Certificate existing = certificateService.getCertificateById(id);
@@ -359,13 +375,19 @@ public class ApiController {
     public ResponseEntity<?> approveAllPending(@RequestBody(required = false) Map<String, Object> body) {
         String reviewer = (body != null && body.get("reviewedBy") != null && !String.valueOf(body.get("reviewedBy")).isBlank())
                 ? String.valueOf(body.get("reviewedBy")).trim() : "Mr_Life";
+        int totalPendingBefore = certificateService.getPendingCertificates().size();
         List<Certificate> approved = certificateService.approveAllPending(reviewer);
+        int skippedRisky = Math.max(0, totalPendingBefore - approved.size());
         for (Certificate c : approved) {
             try {
                 telegramBotService.notifyCertReview(c);
             } catch (Exception ignored) {}
         }
-        return ResponseEntity.ok(Map.of("success", true, "approvedCount", approved.size()));
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "approvedCount", approved.size(),
+                "skippedRiskyCount", skippedRisky
+        ));
     }
 
     @DeleteMapping("/certificates/{id}")

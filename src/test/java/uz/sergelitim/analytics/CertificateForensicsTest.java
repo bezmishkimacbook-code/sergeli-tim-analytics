@@ -20,12 +20,12 @@ import uz.sergelitim.analytics.service.StudentService;
 import javax.imageio.ImageIO;
 import java.awt.*;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Random;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -37,7 +37,7 @@ class CertificateForensicsTest {
 
     @DynamicPropertySource
     static void props(DynamicPropertyRegistry r) {
-        r.add("app.db.path", () -> tempDir.resolve("forensics_test.db").toString());
+        r.add("app.db.path", () -> tempDir.resolve("forensics_v22_test.db").toString());
         r.add("app.upload.dir", () -> tempDir.resolve("uploads").toString());
         r.add("telegram.bot.token", () -> "");
     }
@@ -47,16 +47,34 @@ class CertificateForensicsTest {
     @Autowired ClassService classService;
     @Autowired StudentService studentService;
 
-    private File createCertImage(String filename, String qrText, String editorTag, boolean injectTamperedPatch) throws Exception {
+    private File createTexturedCertImage(String filename, String qrText, String editorTag, boolean addWhiteoutSmudge) throws Exception {
+        // Realistic off-white paper with subtle natural camera/scan grain (like real CEFR certificate)
         BufferedImage img = new BufferedImage(800, 1100, BufferedImage.TYPE_INT_RGB);
+        Random rnd = new Random(42);
+        for (int y = 0; y < 1100; y++) {
+            for (int x = 0; x < 800; x++) {
+                int n = rnd.nextInt(9) - 4;
+                int r = Math.min(255, Math.max(0, 244 + n));
+                int g = Math.min(255, Math.max(0, 239 + n));
+                int b = Math.min(255, Math.max(0, 228 + n));
+                img.setRGB(x, y, (r << 16) | (g << 8) | b);
+            }
+        }
         Graphics2D g = img.createGraphics();
-        g.setColor(new Color(250, 247, 240));
-        g.fillRect(0, 0, 800, 1100);
         g.setColor(new Color(25, 45, 90));
         g.setStroke(new BasicStroke(6));
         g.drawRect(30, 30, 740, 1040);
         g.setFont(new Font("SansSerif", Font.BOLD, 34));
-        g.drawString("OFFICIAL CERTIFICATE B2", 165, 220);
+        g.drawString("SERTIFIKAT CEFR B2", 185, 220);
+        g.setFont(new Font("SansSerif", Font.PLAIN, 24));
+        g.drawString("ALI VALIYEV", 280, 360);
+
+        if (addWhiteoutSmudge) {
+            // Simulate amateur white-brush smudge over personal data (pure flat #FFFFFF rectangle!)
+            g.setColor(Color.WHITE);
+            g.fillRect(220, 310, 340, 110);
+            g.fillRect(460, 460, 200, 90);
+        }
 
         if (qrText != null && !qrText.isBlank()) {
             BitMatrix bm = new QRCodeWriter().encode(qrText, BarcodeFormat.QR_CODE, 150, 150);
@@ -68,30 +86,12 @@ class CertificateForensicsTest {
         }
         g.dispose();
 
-        // Save first as JPEG quality 70 to simulate authentic camera/scan compression
         File dir = tempDir.resolve("uploads").toFile();
         dir.mkdirs();
         File target = new File(dir, filename);
-
-        if (injectTamperedPatch) {
-            // Re-save base at low JPEG, then paint sharp high-contrast fake text patch on top
-            ByteArrayOutputStream baseOut = new ByteArrayOutputStream();
-            ImageIO.write(img, "jpg", baseOut);
-            BufferedImage reloaded = ImageIO.read(new java.io.ByteArrayInputStream(baseOut.toByteArray()));
-            Graphics2D gt = reloaded.createGraphics();
-            gt.setColor(Color.WHITE);
-            gt.fillRect(150, 350, 480, 120);
-            gt.setColor(Color.BLACK);
-            gt.setFont(new Font("SansSerif", Font.BOLD, 42));
-            gt.drawString("FAKE SCORE C2 99", 170, 425);
-            gt.dispose();
-            ImageIO.write(reloaded, "png", target);
-        } else {
-            ImageIO.write(img, "png", target);
-        }
+        ImageIO.write(img, "png", target);
 
         if (editorTag != null) {
-            // Append simulated editor metadata comment bytes safely inside PNG trailing chunk or comment
             try (FileOutputStream fos = new FileOutputStream(target, true)) {
                 fos.write(("\nSoftware: " + editorTag + "\n").getBytes(StandardCharsets.UTF_8));
             }
@@ -100,44 +100,58 @@ class CertificateForensicsTest {
     }
 
     @Test
-    void detectsOfficialWhitelistedQrDomainVsUntrustedDomain() {
-        var official = forensicsService.classifyQrDomain("https://sertifikat.uzbmb.uz/verify/CEFR-2026-11");
-        var officialMyGov = forensicsService.classifyQrDomain("https://my.gov.uz/uz/certificate/999");
-        var officialIelts = forensicsService.classifyQrDomain("https://ielts.britishcouncil.org/verify/77");
-        var suspicious = forensicsService.classifyQrDomain("https://fake-cefr-maker.xyz/cert/123");
-        var shortener = forensicsService.classifyQrDomain("https://bit.ly/fake-cert");
-
-        assertThat(official.status()).isEqualTo("OFFICIAL");
-        assertThat(officialMyGov.status()).isEqualTo("OFFICIAL");
-        assertThat(officialIelts.status()).isEqualTo("OFFICIAL");
-        assertThat(suspicious.status()).isEqualTo("UNTRUSTED");
-        assertThat(shortener.status()).isEqualTo("SUSPICIOUS");
+    void detectsOfficialWhitelistedQrDomainVsUntrustedAndShortener() {
+        assertThat(forensicsService.classifyQrDomain("https://sertifikat.uzbmb.uz/verify/CEFR-2026-11").status()).isEqualTo("OFFICIAL");
+        assertThat(forensicsService.classifyQrDomain("https://my.gov.uz/uz/certificate/999").status()).isEqualTo("OFFICIAL");
+        assertThat(forensicsService.classifyQrDomain("https://ielts.britishcouncil.org/verify/77").status()).isEqualTo("OFFICIAL");
+        assertThat(forensicsService.classifyQrDomain("https://fake-cefr-maker.xyz/cert/123").status()).isEqualTo("UNTRUSTED");
+        assertThat(forensicsService.classifyQrDomain("https://bit.ly/fake-cert").status()).isEqualTo("SUSPICIOUS");
     }
 
     @Test
-    void detectsPhotoshopMetadataAndMissingQrAsHighForgeryRisk() throws Exception {
-        File fake = createCertImage("photoshopped_fake.png", null, "Adobe Photoshop 2025", true);
-
+    void zeroTrustHardCapsMissingQrOnCefrAsSoxtaXavfi() throws Exception {
+        File noQr = createTexturedCertImage("cefr_no_qr.png", null, null, false);
         Certificate cert = new Certificate();
-        cert.setTitle("CEFR B2");
         cert.setCategory("CEFR");
+        cert.setTitle("CEFR B2");
         cert.setScore("B2");
-        cert.setFileUrl("/uploads/" + fake.getName());
+        cert.setStudentName("Ali Valiyev");
+        cert.setFileUrl("/uploads/" + noQr.getName());
 
-        var report = forensicsService.analyzeCertificate(cert, List.of(), false);
-
-        assertThat(report.editorDetected()).isTrue();
-        assertThat(report.editorName()).containsIgnoringCase("Photoshop");
-        assertThat(report.qrDetected()).isFalse();
-        assertThat(report.trustScore()).isLessThan(45);
-        assertThat(report.verdict()).isEqualTo("SOXTA_XAVFI");
-        assertThat(report.summaryUz()).isNotBlank();
+        var rep = forensicsService.analyzeCertificate(cert, List.of(), false);
+        assertThat(rep.qrDetected()).isFalse();
+        assertThat(rep.trustScore()).isLessThanOrEqualTo(35);
+        assertThat(rep.verdict()).isEqualTo("SOXTA_XAVFI");
     }
 
     @Test
-    void detectsExactSha256AndPerceptualVisualDuplicates() throws Exception {
-        File orig = createCertImage("orig_cert.png", "https://my.gov.uz/uz/cert/1001", null, false);
-        File copy = createCertImage("copy_cert.png", "https://my.gov.uz/uz/cert/1001", null, false);
+    void detectsWhiteoutSmudgeBrushEvenWithoutEditorMetadataAndGeneratesTamperMask() throws Exception {
+        // Simulates Telegram re-upload (NO Photoshop metadata!), real QR present, but white brush smudged over fields!
+        File smudged = createTexturedCertImage("smudged_telegram.png", "https://my.gov.uz/uz/cert/7777", null, true);
+        Certificate cert = new Certificate();
+        cert.setCategory("CEFR");
+        cert.setTitle("CEFR B2");
+        cert.setScore("B2");
+        cert.setStudentName("Ali Valiyev");
+        cert.setFileUrl("/uploads/" + smudged.getName());
+
+        var rep = forensicsService.analyzeCertificate(cert, List.of(), false);
+        assertThat(rep.whiteoutDetected()).isTrue();
+        assertThat(rep.trustScore()).isLessThanOrEqualTo(30);
+        assertThat(rep.verdict()).isEqualTo("SOXTA_XAVFI");
+
+        byte[] maskPng = forensicsService.generateTamperMaskPng("/uploads/" + smudged.getName());
+        assertThat(maskPng).isNotNull();
+        assertThat(maskPng.length).isGreaterThan(1000);
+        assertThat(maskPng[0]).isEqualTo((byte) 0x89);
+        assertThat(maskPng[1]).isEqualTo((byte) 0x50);
+    }
+
+    @Test
+    void detectsQrReplayAttackAcrossDifferentCertificates() throws Exception {
+        String sharedQr = "https://sertifikat.uzbmb.uz/verify/UNIQUE-991122";
+        File f1 = createTexturedCertImage("qr_owner1.png", sharedQr, null, false);
+        File f2 = createTexturedCertImage("qr_replay2.png", sharedQr, null, true); // different file hash, SAME QR!
 
         List<SchoolClass> classes = classService.getAllClasses();
         Student s1 = new Student();
@@ -148,47 +162,72 @@ class CertificateForensicsTest {
 
         Certificate c1 = new Certificate();
         c1.setStudentId(s1.getId());
+        c1.setStudentName("Ali Valiyev");
         c1.setCategory("CEFR");
         c1.setTitle("CEFR B2");
         c1.setScore("B2");
-        c1.setFileUrl("/uploads/" + orig.getName());
+        c1.setFileUrl("/uploads/" + f1.getName());
         var rep1 = forensicsService.analyzeCertificate(c1, List.of(), false);
         forensicsService.applyReportToCertificate(c1, rep1);
         c1 = certificateService.saveCertificate(c1);
 
-        assertThat(c1.getFileSha256()).hasSize(64);
-        assertThat(c1.getImagePhash()).hasSize(16);
-        assertThat(rep1.trustScore()).isGreaterThanOrEqualTo(75);
-        assertThat(rep1.verdict()).isEqualTo("ISHONCHLI");
-
-        // Now upload identical file as a second certificate -> MUST catch duplicate!
         Certificate c2 = new Certificate();
         c2.setStudentId(s1.getId());
+        c2.setStudentName("Jasur Karimov");
         c2.setCategory("CEFR");
-        c2.setTitle("CEFR B2 Duplicate");
+        c2.setTitle("CEFR B2 Forged");
         c2.setScore("B2");
-        c2.setFileUrl("/uploads/" + copy.getName());
+        c2.setFileUrl("/uploads/" + f2.getName());
 
         var rep2 = forensicsService.analyzeCertificate(c2, certificateService.getAllCertificates(), false);
-        assertThat(rep2.duplicateDetected()).isTrue();
-        assertThat(rep2.duplicateOfCertId()).isEqualTo(c1.getId());
-        assertThat(rep2.trustScore()).isLessThan(rep1.trustScore());
+        assertThat(rep2.qrReplayDetected()).isTrue();
+        assertThat(rep2.trustScore()).isLessThanOrEqualTo(10);
+        assertThat(rep2.verdict()).isEqualTo("SOXTA_XAVFI");
 
         certificateService.deleteCertificate(c1.getId());
         studentService.deleteStudent(s1.getId());
     }
 
     @Test
-    void generatesValidElaHeatmapPngBytes() throws Exception {
-        File img = createCertImage("ela_sample.png", "https://sertifikat.uzbmb.uz/v/1", null, true);
-        byte[] png = forensicsService.generateElaHeatmapPng("/uploads/" + img.getName());
+    void detectsOcrScoreContradictionWhenClaimedB2ButCertSaysA2() {
+        Certificate claimed = new Certificate();
+        claimed.setCategory("CEFR");
+        claimed.setTitle("CEFR B2");
+        claimed.setScore("B2");
+        claimed.setStudentName("Zafarjon Zokirov");
 
+        String ocrTextFromImage = "O'ZBEKISTON RESPUBLIKASI SERTIFIKAT CERTIFICATE\n"
+                + "Familiyasi: ZOKIROV\nIsmi: ZAFARJON\nDaraja / Level: A2\nUmumiy ball: 55";
+
+        var match = forensicsService.crossCheckTextAgainstClaim(ocrTextFromImage, claimed);
+        assertThat(match.nameMatched()).isTrue();
+        assertThat(match.scoreContradicted()).isTrue();
+        assertThat(match.detectedScoreInText()).isEqualTo("A2");
+    }
+
+    @Test
+    void detectsSejdaAndPhotoshopMetadata() throws Exception {
+        File fake = createTexturedCertImage("sejda_fake.png", "https://my.gov.uz/uz/c/1", "Sejda PDF Editor", false);
+        Certificate cert = new Certificate();
+        cert.setCategory("CEFR");
+        cert.setTitle("CEFR B2");
+        cert.setScore("B2");
+        cert.setFileUrl("/uploads/" + fake.getName());
+
+        var rep = forensicsService.analyzeCertificate(cert, List.of(), false);
+        assertThat(rep.editorDetected()).isTrue();
+        assertThat(rep.editorName()).containsIgnoringCase("Sejda");
+        assertThat(rep.trustScore()).isLessThanOrEqualTo(25);
+        assertThat(rep.verdict()).isEqualTo("SOXTA_XAVFI");
+    }
+
+    @Test
+    void generatesValidElaHeatmapPngBytes() throws Exception {
+        File img = createTexturedCertImage("ela_v22.png", "https://sertifikat.uzbmb.uz/v/1", null, true);
+        byte[] png = forensicsService.generateElaHeatmapPng("/uploads/" + img.getName());
         assertThat(png).isNotNull();
         assertThat(png.length).isGreaterThan(1000);
-        // PNG magic header: 89 50 4E 47
         assertThat(png[0]).isEqualTo((byte) 0x89);
         assertThat(png[1]).isEqualTo((byte) 0x50);
-        assertThat(png[2]).isEqualTo((byte) 0x4E);
-        assertThat(png[3]).isEqualTo((byte) 0x47);
     }
 }

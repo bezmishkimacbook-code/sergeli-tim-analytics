@@ -288,6 +288,10 @@ public class CertificateService {
         List<Certificate> pending = getPendingCertificates();
         List<Certificate> approved = new ArrayList<>();
         for (Certificate c : pending) {
+            // Zero-Trust guard: never bulk-approve suspicious or high-forgery-risk certificates!
+            if (c.getTrustScore() < 75) {
+                continue;
+            }
             Certificate updated = reviewCertificate(c.getId(), "TASDIQLANGAN", "", reviewedBy);
             if (updated != null) approved.add(updated);
         }

@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=4.2">
+  <link rel="stylesheet" href="/styles.css?v=4.3">
   <!-- Chart.js for analytical visualizations -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -419,7 +419,7 @@
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button type="button" class="btn small" id="btnRunAllForensics" onclick="runForensicsAllCerts()" style="background:rgba(14,165,233,0.14); color:var(--accent); border-color:rgba(14,165,233,0.34); font-weight:700;">
-            🔬 Barchasini chuqur tekshirish (7 bosqich)
+            🔬 Barchasini Zero-Trust tekshirish (9 bosqich)
           </button>
           <button type="button" class="btn small" id="btnApproveAllPending" onclick="approveAllPendingCerts()" style="display:none; background:rgba(52,199,89,0.16); color:var(--green); border-color:rgba(52,199,89,0.35); font-weight:600;">
             ✅ Barchasini tasdiqlash
@@ -1889,21 +1889,24 @@
     </div>
   </div>
 
-  <!-- MODAL: ELA FORENSIC TAMPERING HEATMAP (ORIGINAL VS ELA) -->
+  <!-- MODAL: FORENSIC VISUAL INSPECTOR (ORIGINAL VS ELA / TAMPER MASK) -->
   <div class="modal-overlay" id="elaCompareModal">
     <div class="modal-card" style="max-width:1060px; width:96%;">
       <div class="modal-head">
         <div>
-          <h3 id="elaModalTitle" style="margin:0; font-size:17px;">🔬 ELA Tahrirlash xaritasi (Error Level Analysis)</h3>
-          <div id="elaModalSub" style="font-size:12.5px; color:var(--muted); margin-top:3px;">Photoshop / Canva / PicsArt orqali kesib-yopishtirilgan sohalarni aniqlash</div>
+          <h3 id="elaModalTitle" style="margin:0; font-size:17px;">🔬 Forensik Vizual Tahlil</h3>
+          <div id="elaModalSub" style="font-size:12.5px; color:var(--muted); margin-top:3px;">Asl rasm, bo'yalgan/замазка sohalari va ELA siqilish xaritasi</div>
         </div>
-        <button class="btn-icon" onclick="closeModal('elaCompareModal')">✕</button>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="btn small" id="btnModeTamperMask" onclick="switchForensicVisualMode('tamper')">🖌️ Замазка xaritasi</button>
+          <button type="button" class="btn small" id="btnModeElaMap" onclick="switchForensicVisualMode('ela')">🔥 ELA Xaritasi</button>
+          <button class="btn-icon" onclick="closeModal('elaCompareModal')">✕</button>
+        </div>
       </div>
       <div class="modal-body" style="padding:18px;">
-        <div class="ela-legend">
-          <span><b style="color:#60a5fa;">■ To'q ko'k / binafsha:</b> tegilmagan tabiiy fon</span>
-          <span><b style="color:#f59e0b;">■ Sariq / to'q sariq:</b> chetlar yoki o'rtacha kontrast</span>
-          <span><b style="color:#fb7185;">■ Yorqin oq-qizil dog'lar (ism/ball/QR joyida):</b> ehtimoliy tahrirlash / qalbakilashtirish izi</span>
+        <div class="ela-legend" id="forensicModalLegend">
+          <span><b style="color:#fb7185;">■ Qizil ramka (ZAMAZKA):</b> sun'iy oq bo'yash / o'chirilgan soha</span>
+          <span><b style="color:#f59e0b;">■ Sariq / oq-qizil (ELA):</b> piksel siqilish anomaliyasi</span>
         </div>
         <div class="ela-grid">
           <div class="ela-pane">
@@ -1913,10 +1916,10 @@
             </div>
           </div>
           <div class="ela-pane">
-            <div class="ela-pane-head">🔥 ELA Forensik xaritasi (Siqilish farqi ×12)</div>
+            <div class="ela-pane-head" id="forensicRightPaneHead">🔥 ELA Forensik xaritasi</div>
             <div class="ela-img-wrap" id="elaHeatmapWrap">
-              <div id="elaLoadingState" style="color:var(--muted); font-size:13px;">🔬 ELA xaritasi hisoblanmoqda...</div>
-              <img id="elaHeatmapImg" src="" alt="ELA Heatmap" style="display:none;">
+              <div id="elaLoadingState" style="color:var(--muted); font-size:13px;">🔬 Xarita hisoblanmoqda...</div>
+              <img id="elaHeatmapImg" src="" alt="Forensic Overlay" style="display:none;">
             </div>
           </div>
         </div>
@@ -1933,13 +1936,13 @@
   <!-- FOOTER -->
       <footer>
         <div class="wrap">
-          <p>© 2026 <b>Sergeli tuman ixtisoslashtirilgan maktabi</b> • Tahliliy Monitoring Portali v2.1</p>
+          <p>© 2026 <b>Sergeli tuman ixtisoslashtirilgan maktabi</b> • Tahliliy Monitoring Portali v2.2</p>
           <p style="margin-top:4px;">Telegram bot: <a href="https://t.me/Sergeli_TIM_Analitika_bot" target="_blank">@Sergeli_TIM_Analitika_bot</a> • Veb-portal: <a href="https://sergelitim.uz" target="_blank">sergelitim.uz</a></p>
         </div>
       </footer>
     </div><!-- /.app-main -->
   </div><!-- /.app-shell -->
 
-  <script src="/app.js?v=4.2"></script>
+  <script src="/app.js?v=4.3"></script>
 </body>
 </html>
