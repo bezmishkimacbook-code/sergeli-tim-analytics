@@ -457,9 +457,9 @@ function updateKpis() {
   const kpiCertsSub = document.getElementById('kpiCertsSub');
   if (kpiCertsSub) {
     if (pendingCerts > 0) {
-      kpiCertsSub.innerHTML = `<span style="color:#f59e0b; font-weight:700;">⏳ ${pendingCerts} ta tekshiruv kutmoqda →</span>`;
+      kpiCertsSub.innerHTML = `<span style="color:#f59e0b; font-weight:700;">⏳ ${pendingCerts} ta tekshiruv kutmoqda</span>`;
     } else {
-      kpiCertsSub.textContent = 'IELTS, SAT, CEFR, IT, Olimpiadalar →';
+      kpiCertsSub.textContent = 'IELTS, SAT, CEFR, IT, Olimpiadalar';
     }
   }
   const navBadge = document.getElementById('navPendingCertBadge');
