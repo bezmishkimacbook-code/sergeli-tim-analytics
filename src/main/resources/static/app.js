@@ -404,14 +404,35 @@ function filterStudentDropdown(selectId, classFilterId, searchInputId, selectedS
 // ================= OVERVIEW & CHARTS =================
 function updateKpis() {
   const s = state.summary || {};
-  document.getElementById('kpiTotalStudents').textContent = s.totalStudents || state.students.length;
-  document.getElementById('kpiTotalClasses').textContent = s.totalClasses || state.classes.length;
-  document.getElementById('kpiTotalCerts').textContent = s.totalCertificates || state.certificates.length;
+  const verifiedCerts = (state.certificates || []).filter(c => getCertStatus(c) === 'TASDIQLANGAN').length;
+  const pendingCerts = (state.certificates || []).filter(c => getCertStatus(c) === 'KUTILMOQDA').length;
+
+  document.getElementById('kpiTotalStudents').textContent = s.totalStudents ?? state.students.length;
+  document.getElementById('kpiTotalClasses').textContent = s.totalClasses ?? state.classes.length;
+  document.getElementById('kpiTotalCerts').textContent = s.totalCertificates ?? verifiedCerts;
+  const kpiCertsSub = document.getElementById('kpiCertsSub');
+  if (kpiCertsSub) {
+    if (pendingCerts > 0) {
+      kpiCertsSub.innerHTML = `<span style="color:#f59e0b; font-weight:700;">⏳ ${pendingCerts} ta tekshiruv kutmoqda →</span>`;
+    } else {
+      kpiCertsSub.textContent = 'IELTS, SAT, CEFR, IT, Olimpiadalar →';
+    }
+  }
+  const navBadge = document.getElementById('navPendingCertBadge');
+  if (navBadge) {
+    if (pendingCerts > 0) {
+      navBadge.textContent = String(pendingCerts);
+      navBadge.style.display = 'inline-flex';
+    } else {
+      navBadge.style.display = 'none';
+    }
+  }
+
   const kpiFinal = document.getElementById('kpiAvgFinal');
   if (kpiFinal) kpiFinal.textContent = (s.avgFinal || s.avgBsb || 0).toFixed(1);
   const kpiChsb = document.getElementById('kpiAvgChsb');
   if (kpiChsb) kpiChsb.textContent = (s.avgChsb || 0).toFixed(1);
-  document.getElementById('kpiTotalEvents').textContent = s.totalEvents || state.events.length;
+  document.getElementById('kpiTotalEvents').textContent = s.totalEvents ?? state.events.length;
 }
 
 function renderCharts() {
@@ -588,14 +609,21 @@ function renderRecentCertsFeed() {
           ? `<div class="recent-cert-thumb" style="display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; color:var(--accent);" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')}')">PDF</div>`
           : `<img src="${escapeAttr(c.fileUrl)}" class="recent-cert-thumb" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')}')" title="Rasmni kattalashtirish">`)
       : `<div class="recent-cert-thumb" style="display:flex; align-items:center; justify-content:center; font-size:16px;">📜</div>`;
+    const st = getCertStatus(c);
+    const stTag = st === 'KUTILMOQDA'
+      ? `<span class="tag tag-orange" style="font-size:10.5px; cursor:pointer;" onclick="certStatusFilter='KUTILMOQDA'; certViewMode='cards'; switchTab('certs'); renderCertsTable();">⏳ Tekshiruvda</span>`
+      : (st === 'RAD_ETILGAN'
+          ? `<span class="tag tag-red" style="font-size:10.5px;">❌ Rad etilgan</span>`
+          : `<span class="tag tag-green" style="font-size:10.5px;">✅ Tasdiqlangan</span>`);
     return `
       <div class="recent-cert-item">
         <div style="display:flex; align-items:center; gap:10px; min-width:0;">
           ${thumbHtml}
           <div style="min-width:0;">
-            <div style="font-weight:600; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+            <div style="font-weight:600; font-size:13.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
               <span class="clickable-link" onclick="openStudentDetail(${c.studentId})">${escapeHtml(c.studentName || '')}</span>
-              <span class="tag tag-blue" style="margin-left:4px; font-size:10.5px;">${escapeHtml(c.classCode || '')}</span>
+              <span class="tag tag-blue" style="font-size:10.5px;">${escapeHtml(c.classCode || '')}</span>
+              ${stTag}
             </div>
             <div style="font-size:12px; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
               <b>${escapeHtml(c.title || '')}</b> ${c.score && c.score !== '-' ? `• <span style="color:var(--green); font-weight:600;">${escapeHtml(c.score)}</span>` : ''} • ${escapeHtml(c.submittedBy || 'Admin')}
@@ -635,7 +663,7 @@ function renderClassesTable() {
   }
 
   tbody.innerHTML = state.classes.map(c => {
-    const classCerts = (state.certificates || []).filter(cert => cert.classCode === c.code).length;
+    const classCerts = (state.certificates || []).filter(cert => cert.classCode === c.code && getCertStatus(cert) === 'TASDIQLANGAN').length;
     return `
     <tr>
       <td><b>${c.grade}-sinf</b></td>
@@ -850,20 +878,200 @@ async function deleteSelectedCertificates() {
   }
 }
 
+let certStatusFilter = null; // 'KUTILMOQDA' | 'TASDIQLANGAN' | 'RAD_ETILGAN' | 'ALL'
+let certViewMode = 'cards';  // 'cards' | 'table'
+const certExpandedReviewIds = new Set();
+
+const CERT_QUICK_REASONS = [
+  "QR-kod ko'rinmagan umuman",
+  "Sertifikat qalbakilashtirilgan",
+  "Rasm xira / ma'lumotlar o'qib bo'lmaydi",
+  "F.I.SH. yoki ball rasmga mos emas",
+  "Boshqa o'quvchining sertifikati"
+];
+
+function getCertStatus(c) {
+  if (!c) return 'KUTILMOQDA';
+  if (c.status && c.status.trim()) return c.status.trim().toUpperCase();
+  return c.verified ? 'TASDIQLANGAN' : 'KUTILMOQDA';
+}
+
+function getCertCatBannerClass(category) {
+  const cat = (category || 'BOSHQA').toUpperCase();
+  if (cat === 'CEFR') return 'cat-cefr';
+  if (cat === 'IELTS') return 'cat-ielts';
+  if (cat === 'SAT') return 'cat-sat';
+  if (cat === 'IT') return 'cat-it';
+  if (cat === 'OLIMPIADA') return 'cat-olimpiada';
+  if (cat === 'FAN') return 'cat-fan';
+  return 'cat-boshqa';
+}
+
+function setCertStatusTab(status) {
+  certStatusFilter = status;
+  if (status === 'KUTILMOQDA' || status === 'RAD_ETILGAN') {
+    certViewMode = 'cards';
+  }
+  renderCertsTable();
+}
+
+function setCertViewMode(mode) {
+  certViewMode = mode;
+  renderCertsTable();
+}
+
+function fillCertReason(certId, reasonText) {
+  const inp = document.getElementById(`certIzoh_${certId}`);
+  if (!inp) return;
+  const cur = inp.value.trim();
+  if (!cur) {
+    inp.value = reasonText;
+  } else if (!cur.toLowerCase().includes(reasonText.toLowerCase())) {
+    inp.value = `${cur}, ${reasonText.toLowerCase()}`;
+  }
+  inp.focus();
+}
+
+function toggleCertModControls(certId) {
+  if (certExpandedReviewIds.has(certId)) {
+    certExpandedReviewIds.delete(certId);
+  } else {
+    certExpandedReviewIds.add(certId);
+  }
+  renderCertsTable();
+}
+
+async function reviewCert(certId, status) {
+  const inp = document.getElementById(`certIzoh_${certId}`);
+  const note = inp ? inp.value.trim() : '';
+
+  if (status === 'RAD_ETILGAN' && !note) {
+    showToast('⚠️ Rad etish uchun sabab (Izoh) kiriting yoki tez tugmalardan birini tanlang!');
+    if (inp) inp.focus();
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/certificates/${certId}/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        status,
+        reviewNote: note,
+        reviewedBy: state.currentUser?.username || 'Mr_Life'
+      })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast('⚠️ ' + (data.error || 'Tekshiruvni saqlashda xatolik'));
+      return;
+    }
+    certExpandedReviewIds.delete(certId);
+    const label = status === 'TASDIQLANGAN'
+      ? '✅ Sertifikat tasdiqlandi va reytingga qo\'shildi!'
+      : (status === 'RAD_ETILGAN' ? '❌ Sertifikat rad etildi (Izoh saqlandi)!' : '⏳ Qayta tekshiruvga yuborildi!');
+    showToast(label);
+    await fetchAllData();
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
+async function rescanCertQr(certId) {
+  showToast('🔍 QR-kod skanerlanmoqda...');
+  try {
+    const res = await fetch(`/api/certificates/${certId}/scan-qr`, { method: 'POST' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showToast('⚠️ QR skanerlashda xatolik');
+      return;
+    }
+    if (data.certificate) {
+      const idx = state.certificates.findIndex(c => c.id === certId);
+      if (idx >= 0) state.certificates[idx] = data.certificate;
+    }
+    if (data.qrDetected) {
+      showToast('✅ QR-kod topildi!');
+    } else {
+      showToast('⚠️ Rasmda QR-kod topilmadi (xira yoki mavjud emas)');
+    }
+    renderCertsTable();
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
+async function approveAllPendingCerts() {
+  const pendingCount = (state.certificates || []).filter(c => getCertStatus(c) === 'KUTILMOQDA').length;
+  if (pendingCount === 0) return;
+  if (!confirm(`Tekshiruvda turgan barcha ${pendingCount} ta sertifikatni tasdiqlaysizmi?`)) return;
+  try {
+    const res = await fetch('/api/certificates/approve-all-pending', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reviewedBy: state.currentUser?.username || 'Mr_Life' })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(`✅ ${data.approvedCount || pendingCount} ta sertifikat tasdiqlandi!`);
+      await fetchAllData();
+    } else {
+      showToast('⚠️ Xatolik yuz berdi');
+    }
+  } catch (err) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
 function renderCertsTable() {
   const tbody = document.getElementById('certsTableBody');
-  if (!tbody) return;
+  const cardsContainer = document.getElementById('certsCardsContainer');
+  const tableContainer = document.getElementById('certsTableContainer');
+  if (!tbody || !cardsContainer || !tableContainer) return;
+
+  const allCerts = state.certificates || [];
+  const pendingCnt = allCerts.filter(c => getCertStatus(c) === 'KUTILMOQDA').length;
+  const approvedCnt = allCerts.filter(c => getCertStatus(c) === 'TASDIQLANGAN').length;
+  const rejectedCnt = allCerts.filter(c => getCertStatus(c) === 'RAD_ETILGAN').length;
+
+  // Smart default: if pending certs exist on first load, show KUTILMOQDA immediately!
+  if (!certStatusFilter) {
+    certStatusFilter = pendingCnt > 0 ? 'KUTILMOQDA' : 'TASDIQLANGAN';
+  }
+
+  // Update sub-tab counters & active states
+  const setCnt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = String(val); };
+  setCnt('cntCertPending', pendingCnt);
+  setCnt('cntCertApproved', approvedCnt);
+  setCnt('cntCertRejected', rejectedCnt);
+  setCnt('cntCertAll', allCerts.length);
+
+  document.querySelectorAll('#certStatusTabs .cert-st-tab').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.status === certStatusFilter);
+  });
+
+  const btnApproveAll = document.getElementById('btnApproveAllPending');
+  if (btnApproveAll) {
+    btnApproveAll.style.display = (certStatusFilter === 'KUTILMOQDA' && pendingCnt > 0) ? 'inline-flex' : 'none';
+  }
+
+  const btnCards = document.getElementById('btnCertViewCards');
+  const btnTable = document.getElementById('btnCertViewTable');
+  if (btnCards) btnCards.classList.toggle('active', certViewMode === 'cards');
+  if (btnTable) btnTable.classList.toggle('active', certViewMode === 'table');
 
   const clsFilter = document.getElementById('certClassFilter')?.value || '';
   const catFilter = document.getElementById('certCategoryFilter')?.value || '';
   const sortMode = document.getElementById('certSortSelect')?.value || 'newest';
   const search = (document.getElementById('certSearchInput')?.value || '').toLowerCase().trim();
 
-  let filtered = state.certificates.filter(c => {
+  let filtered = allCerts.filter(c => {
+    const st = getCertStatus(c);
+    if (certStatusFilter !== 'ALL' && st !== certStatusFilter) return false;
     if (clsFilter && c.classCode !== clsFilter) return false;
     if (catFilter && c.category !== catFilter) return false;
     if (search) {
-      const hay = `${c.studentName || ''} ${c.title || ''} ${c.score || ''} ${c.classCode || ''} ${c.issuer || ''}`.toLowerCase();
+      const hay = `${c.studentName || ''} ${c.studentPhone || ''} ${c.title || ''} ${c.score || ''} ${c.classCode || ''} ${c.issuer || ''} ${c.reviewNote || ''} ${c.submittedBy || ''}`.toLowerCase();
       if (!hay.includes(search)) return false;
     }
     return true;
@@ -879,34 +1087,193 @@ function renderCertsTable() {
   if (badge) badge.textContent = `${filtered.length} ta`;
   updateCertBulkBar();
 
-  if (filtered.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="12" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Hozircha sertifikatlar mavjud emas. Telegram bot orqali yoki «+ Sertifikat qo\'shish» tugmasi bilan kiritish mumkin.</td></tr>';
+  if (certViewMode === 'cards') {
+    cardsContainer.style.display = 'flex';
+    tableContainer.style.display = 'none';
+    renderCertVerifyCards(cardsContainer, filtered);
     return;
   }
 
-  tbody.innerHTML = filtered.map(c => `
+  cardsContainer.style.display = 'none';
+  tableContainer.style.display = 'block';
+
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="12" style="text-align:center; padding:32px; color:var(--muted); font-size:13.5px;">Ushbu bo\'limda sertifikatlar topilmadi.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map(c => {
+    const st = getCertStatus(c);
+    const stBadge = st === 'TASDIQLANGAN'
+      ? '<span class="tag tag-green">✅ Tasdiqlangan</span>'
+      : (st === 'RAD_ETILGAN' ? '<span class="tag tag-red">❌ Rad etilgan</span>' : '<span class="tag tag-orange">⏳ Kutilmoqda</span>');
+    const qrBadge = c.qrDetected
+      ? (c.qrContent && /^https?:\/\//i.test(c.qrContent)
+          ? `<a href="${escapeAttr(c.qrContent)}" target="_blank" rel="noopener" class="tag tag-green" style="text-decoration:none;">✅ QR havola ↗</a>`
+          : `<span class="tag tag-green" title="${escapeAttr(c.qrContent || '')}">✅ QR bor</span>`)
+      : `<span class="tag tag-orange" style="cursor:pointer;" onclick="rescanCertQr(${c.id})" title="Qayta skanerlash">⚠️ Yo'q</span>`;
+    return `
     <tr>
       <td><input type="checkbox" class="cert-row-cb" value="${c.id}" ${selectedCertIds.has(c.id) ? 'checked' : ''} onchange="toggleCertCheck(${c.id}, this.checked)"></td>
       <td>${c.id}</td>
+      <td>${stBadge}</td>
       <td><span class="clickable-link" onclick="openStudentDetail(${c.studentId})">${escapeHtml(c.studentName || '')}</span></td>
       <td><span class="tag tag-blue">${escapeHtml(c.classCode || '')}</span></td>
       <td><span class="tag tag-purple">${escapeHtml(c.category)}</span></td>
-      <td><b>${escapeHtml(c.title)}</b></td>
+      <td><b>${escapeHtml(c.title)}</b>${c.reviewNote ? `<div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Izoh: ${escapeHtml(c.reviewNote)}</div>` : ''}</td>
       <td><span class="tag tag-green">${escapeHtml(c.score || '-')}</span></td>
-      <td>${escapeHtml(c.issuer || '')}</td>
+      <td>${qrBadge}</td>
       <td>${escapeHtml(c.issueDate || '')}</td>
-      <td><span style="font-size:12px; color:var(--muted);">${escapeHtml(c.submittedBy || 'Admin')}</span></td>
       <td>
         ${c.fileUrl ? `<button type="button" class="btn small" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')} (${escapeAttr(c.score || '-')})')">👁 Ko'rish</button>` : '<span style="color:var(--faint); font-size:12px;">Yo\'q</span>'}
       </td>
       <td>
         <div style="display:flex; gap:5px;">
+          <button class="btn small" onclick="certViewMode='cards'; certExpandedReviewIds.add(${c.id}); renderCertsTable();" title="Tekshirish / Izoh yozish">⚖️</button>
           <button class="btn small" onclick="openCertModalForEdit(${c.id})" title="Tahrirlash">✏️</button>
           <button class="btn small danger" onclick="deleteCertificate(${c.id})" title="O'chirish">🗑</button>
         </div>
       </td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
+}
+
+function renderCertVerifyCards(container, list) {
+  if (list.length === 0) {
+    const emptyMsg = certStatusFilter === 'KUTILMOQDA'
+      ? '🎉 Tekshiruv kutayotgan sertifikatlar yo\'q! Yangi sertifikatlar Telegram bot orqali yuborilganda shu yerda paydo bo\'ladi.'
+      : (certStatusFilter === 'RAD_ETILGAN'
+          ? 'Rad etilgan sertifikatlar mavjud emas.'
+          : 'Ushbu filtr bo\'yicha sertifikatlar topilmadi.');
+    container.innerHTML = `<div style="text-align:center; padding:40px 20px; color:var(--muted); font-size:14px;">${emptyMsg}</div>`;
+    return;
+  }
+
+  container.innerHTML = list.map(c => {
+    const st = getCertStatus(c);
+    const statusClass = st === 'TASDIQLANGAN' ? 'status-approved' : (st === 'RAD_ETILGAN' ? 'status-rejected' : 'status-pending');
+    const statusLabel = st === 'TASDIQLANGAN' ? '✅ Tasdiqlangan' : (st === 'RAD_ETILGAN' ? '❌ Rad etilgan' : '⏳ Tekshiruv kutmoqda');
+    const catCls = getCertCatBannerClass(c.category);
+    const isPdf = (c.fileUrl || '').toLowerCase().endsWith('.pdf');
+    const showControls = st === 'KUTILMOQDA' || certExpandedReviewIds.has(c.id);
+
+    const mediaHtml = c.fileUrl
+      ? (isPdf
+          ? `<div class="cert-verify-media" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')}')">
+               <div style="text-align:center; color:#1e293b; padding:20px;">
+                 <div style="font-size:44px; margin-bottom:8px;">📄</div>
+                 <div style="font-weight:700; font-size:14px;">PDF Sertifikat</div>
+                 <div style="font-size:12px; color:#64748b; margin-top:4px;">Ochish uchun bosing</div>
+               </div>
+             </div>`
+          : `<div class="cert-verify-media" onclick="openLightbox('${escapeAttr(c.fileUrl)}', '${escapeAttr(c.studentName || '')}', '${escapeAttr(c.title || '')} (${escapeAttr(c.score || '-')})')" title="To'liq ekranda kattalashtirish">
+               <img src="${escapeAttr(c.fileUrl)}" alt="${escapeAttr(c.title || 'Sertifikat')}" loading="lazy">
+               <span class="cert-zoom-hint">🔍 Kattalashtirish</span>
+             </div>`)
+      : `<div class="cert-verify-media" style="background:var(--surface); cursor:default;">
+           <div style="text-align:center; color:var(--muted); padding:20px;">
+             <div style="font-size:36px; margin-bottom:6px;">🖼️</div>
+             <div style="font-size:12.5px;">Rasm biriktirilmagan</div>
+           </div>
+         </div>`;
+
+    const qrIsUrl = c.qrContent && /^https?:\/\//i.test(c.qrContent.trim());
+    const qrHtml = c.qrDetected
+      ? `<div class="cert-qr-box qr-ok">
+           <div style="min-width:0; word-break:break-all;">
+             <b>✅ QR-kod rasmda aniqlandi:</b>
+             ${qrIsUrl
+               ? `<a href="${escapeAttr(c.qrContent.trim())}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700; margin-left:6px; text-decoration:underline;">🔗 Rasmiy tekshirish sahifasini ochish ↗</a>`
+               : `<span style="margin-left:6px; font-family:monospace; font-size:12px;">${escapeHtml(c.qrContent || '')}</span>`}
+           </div>
+           ${qrIsUrl ? `<a href="${escapeAttr(c.qrContent.trim())}" target="_blank" rel="noopener" class="btn small primary" style="text-decoration:none; white-space:nowrap;">Tekshirish ↗</a>` : ''}
+         </div>`
+      : `<div class="cert-qr-box qr-missing">
+           <div>
+             <b>⚠️ QR-kod rasmda topilmadi!</b>
+             <span style="color:var(--muted); margin-left:4px;">Sertifikatdagi QR-kod xira, kesilgan yoki qalbakilashtirilgan bo'lishi mumkin.</span>
+           </div>
+           ${c.fileUrl && !isPdf ? `<button type="button" class="btn small" onclick="rescanCertQr(${c.id})">🔍 Qayta skanerlash</button>` : ''}
+         </div>`;
+
+    const reviewDisplayHtml = (st !== 'KUTILMOQDA' && (c.reviewNote || c.reviewedAt))
+      ? `<div class="cert-review-note-display ${st === 'RAD_ETILGAN' ? 'rejected' : 'approved'}">
+           ${c.reviewNote ? `• <b>Izoh:</b> ${escapeHtml(c.reviewNote)}` : `• <b>Holati:</b> Rasmiy tekshiruvdan o'tdi`}
+           ${c.reviewedAt ? ` <span style="color:var(--muted);">· ${escapeHtml(c.reviewedAt)}${c.reviewedBy ? ` (${escapeHtml(c.reviewedBy)})` : ''}</span>` : ''}
+         </div>`
+      : '';
+
+    const quickChipsHtml = CERT_QUICK_REASONS.map(r =>
+      `<button type="button" class="reason-chip" onclick="fillCertReason(${c.id}, '${escapeAttr(r)}')">+ ${escapeHtml(r)}</button>`
+    ).join('');
+
+    const modControlsHtml = showControls
+      ? `<div class="cert-mod-controls">
+           <div class="cert-quick-reasons">${quickChipsHtml}</div>
+           <input type="text" id="certIzoh_${c.id}" class="cert-izoh-input" value="${escapeAttr(c.reviewNote || '')}" placeholder="Izoh / rad etish sababi (masalan: qr kod korinmagan umuman va sertifikat qalbakilashtirilgan)...">
+           <div class="cert-mod-actions">
+             <div style="display:flex; gap:8px; flex-wrap:wrap;">
+               <button type="button" class="btn small btn-approve" onclick="reviewCert(${c.id}, 'TASDIQLANGAN')">✅ Tasdiqlash</button>
+               <button type="button" class="btn small btn-reject" onclick="reviewCert(${c.id}, 'RAD_ETILGAN')">❌ Rad etish</button>
+               ${st !== 'KUTILMOQDA' ? `<button type="button" class="btn small" onclick="reviewCert(${c.id}, 'KUTILMOQDA')">⏳ Tekshiruvga qaytarish</button>` : ''}
+             </div>
+             <div style="display:flex; gap:6px;">
+               <button type="button" class="btn small" onclick="openCertModalForEdit(${c.id})" title="Ma'lumotlarni tahrirlash">✏️ Tahrirlash</button>
+               <button type="button" class="btn small danger" onclick="deleteCertificate(${c.id})" title="O'chirish">🗑</button>
+             </div>
+           </div>
+         </div>`
+      : `<div class="cert-mod-actions" style="margin-top:4px; padding-top:10px; border-top:1px dashed var(--line);">
+           <div style="display:flex; gap:8px; flex-wrap:wrap;">
+             <button type="button" class="btn small" onclick="toggleCertModControls(${c.id})">⚖️ Holatni o'zgartirish / Izoh</button>
+             ${st === 'RAD_ETILGAN' ? `<button type="button" class="btn small btn-approve" onclick="reviewCert(${c.id}, 'TASDIQLANGAN')">✅ Qayta tasdiqlash</button>` : ''}
+           </div>
+           <div style="display:flex; gap:6px;">
+             <button type="button" class="btn small" onclick="openCertModalForEdit(${c.id})" title="Tahrirlash">✏️</button>
+             <button type="button" class="btn small danger" onclick="deleteCertificate(${c.id})" title="O'chirish">🗑</button>
+           </div>
+         </div>`;
+
+    const scoreSuffix = (c.score && c.score !== '-' && !(c.title || '').toLowerCase().includes(c.score.toLowerCase()))
+      ? ` <span class="tag tag-green" style="font-size:13px; vertical-align:middle; margin-left:6px;">${escapeHtml(c.score)}</span>`
+      : '';
+
+    return `
+      <div class="cert-verify-card ${statusClass}">
+        ${mediaHtml}
+        <div class="cert-verify-body">
+          <div class="cert-cat-banner ${catCls}">
+            <span>📜 ${escapeHtml(c.category || 'SERTIFIKAT')}</span>
+            <span class="cert-status-pill">${statusLabel}</span>
+          </div>
+
+          <h3 class="cert-verify-title">${escapeHtml(c.title || 'Sertifikat')}${scoreSuffix}</h3>
+
+          <div class="cert-verify-student">
+            <b class="clickable-link" onclick="openStudentDetail(${c.studentId})">${escapeHtml(c.studentName || 'Noma\'lum o\'quvchi')}</b>
+            <span>·</span>
+            <span class="tag tag-blue">${escapeHtml(c.classCode || '-')}</span>
+            ${c.studentPhone ? `<span>·</span><span>📞 ${escapeHtml(c.studentPhone)}</span>` : ''}
+          </div>
+
+          <div class="cert-verify-meta">
+            <span>🏢 ${escapeHtml(c.issuer || 'Tashkilot ko\'rsatilmagan')}</span>
+            <span>·</span>
+            <span>📅 ${escapeHtml(c.issueDate || '-')}</span>
+            <span>·</span>
+            <span>👤 Yubordi: <b>${escapeHtml(c.submittedBy || 'Admin')}</b></span>
+            <span>·</span>
+            <span style="color:var(--faint);">ID #${c.id}</span>
+          </div>
+
+          ${qrHtml}
+          ${reviewDisplayHtml}
+          ${modControlsHtml}
+        </div>
+      </div>
+    `;
+  }).join('');
 }
 
 // ================= BSB / CHSB TABLE =================
@@ -1500,6 +1867,10 @@ async function saveCertificateFromModal() {
     return;
   }
 
+  const existingCert = id ? (state.certificates || []).find(c => c.id === Number(id)) : null;
+  let qrDetected = existingCert ? !!existingCert.qrDetected : false;
+  let qrContent = existingCert ? (existingCert.qrContent || '') : '';
+
   let fileUrl = existingFileUrl || '';
   const file = document.getElementById('certFileInput').files[0];
   if (file) {
@@ -1508,12 +1879,17 @@ async function saveCertificateFromModal() {
     try {
       const upRes = await fetch('/api/certificates/upload', { method: 'POST', body: fd });
       const upData = await upRes.json();
-      if (upData.fileUrl) fileUrl = upData.fileUrl;
+      if (upData.fileUrl) {
+        fileUrl = upData.fileUrl;
+        qrDetected = !!upData.qrDetected;
+        qrContent = upData.qrContent || '';
+      }
     } catch (e) {
       console.warn('File upload failed', e);
     }
   }
 
+  const preservedStatus = existingCert ? getCertStatus(existingCert) : 'TASDIQLANGAN';
   const payload = {
     id: id ? Number(id) : null,
     studentId: Number(studentId),
@@ -1523,8 +1899,14 @@ async function saveCertificateFromModal() {
     issuer: issuer,
     issueDate: date,
     fileUrl: fileUrl,
-    verified: true,
-    submittedBy: id ? 'Tahrirlandi (Admin)' : 'Admin'
+    verified: preservedStatus === 'TASDIQLANGAN',
+    status: preservedStatus,
+    reviewNote: existingCert ? (existingCert.reviewNote || '') : '',
+    reviewedBy: existingCert ? (existingCert.reviewedBy || '') : '',
+    reviewedAt: existingCert ? (existingCert.reviewedAt || '') : '',
+    qrDetected: qrDetected,
+    qrContent: qrContent,
+    submittedBy: existingCert ? (existingCert.submittedBy || 'Admin') : 'Admin'
   };
 
   try {

@@ -78,11 +78,20 @@ public class DatabaseService {
                     issue_date TEXT,
                     file_url TEXT,
                     verified INTEGER DEFAULT 1,
+                    status TEXT DEFAULT 'TASDIQLANGAN',
+                    review_note TEXT,
+                    reviewed_by TEXT,
+                    reviewed_at TEXT,
+                    submitted_chat_id INTEGER,
+                    qr_content TEXT,
+                    qr_detected INTEGER DEFAULT 0,
                     submitted_by TEXT,
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY(student_id) REFERENCES students(id) ON DELETE CASCADE
                 );
             """);
+
+            migrateCertificatesTable(conn);
 
             // BSB and CHSB table (BSB: 25, CHSB: 40, Formativ: 10, Jami: 75)
             stmt.execute("""
@@ -477,5 +486,37 @@ public class DatabaseService {
                 try (Statement s = conn.createStatement()) { s.execute("ALTER TABLE event_participants ADD COLUMN is_minister INTEGER DEFAULT 0"); } catch (Exception ignored) {}
             }
         }
+    }
+
+    private void migrateCertificatesTable(Connection conn) {
+        java.util.Set<String> cols = new java.util.HashSet<>();
+        try (Statement s = conn.createStatement();
+             ResultSet rs = s.executeQuery("PRAGMA table_info(certificates)")) {
+            while (rs.next()) {
+                cols.add(rs.getString("name").toLowerCase());
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+            return;
+        }
+        String[][] migrations = new String[][] {
+            {"status", "ALTER TABLE certificates ADD COLUMN status TEXT DEFAULT 'TASDIQLANGAN'"},
+            {"review_note", "ALTER TABLE certificates ADD COLUMN review_note TEXT"},
+            {"reviewed_by", "ALTER TABLE certificates ADD COLUMN reviewed_by TEXT"},
+            {"reviewed_at", "ALTER TABLE certificates ADD COLUMN reviewed_at TEXT"},
+            {"submitted_chat_id", "ALTER TABLE certificates ADD COLUMN submitted_chat_id INTEGER"},
+            {"qr_content", "ALTER TABLE certificates ADD COLUMN qr_content TEXT"},
+            {"qr_detected", "ALTER TABLE certificates ADD COLUMN qr_detected INTEGER DEFAULT 0"}
+        };
+        for (String[] m : migrations) {
+            if (!cols.contains(m[0])) {
+                try (Statement s = conn.createStatement()) {
+                    s.execute(m[1]);
+                } catch (Exception ignored) {}
+            }
+        }
+        try (Statement s = conn.createStatement()) {
+            s.execute("UPDATE certificates SET status = CASE WHEN verified = 1 THEN 'TASDIQLANGAN' ELSE 'KUTILMOQDA' END WHERE status IS NULL OR TRIM(status) = ''");
+        } catch (Exception ignored) {}
     }
 }

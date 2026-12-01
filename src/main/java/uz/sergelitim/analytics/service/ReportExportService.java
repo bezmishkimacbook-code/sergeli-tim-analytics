@@ -153,7 +153,7 @@ public class ReportExportService {
     }
 
     private List<Certificate> filterCertificates(ReportRequest req, List<Student> scopedStudents) {
-        List<Certificate> all = certificateService.getAllCertificates();
+        List<Certificate> all = certificateService.getVerifiedCertificates();
         String scope = req.getScope();
         if (scope == null || scope.isBlank() || "school".equalsIgnoreCase(scope) || "catalog".equalsIgnoreCase(scope)) {
             return all;

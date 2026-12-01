@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sergeli TIM — Tahliliy Monitoring Tizimi</title>
   <link rel="icon" href="/logo.webp">
-  <link rel="stylesheet" href="/styles.css?v=3.3">
+  <link rel="stylesheet" href="/styles.css?v=3.4">
   <!-- Chart.js for beautiful analytical graphs -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -78,7 +78,7 @@
         <button class="pill-btn" data-tab="catalog">Tahliliy Hisobotlar</button>
         <button class="pill-btn" data-tab="classes">Sinflar</button>
         <button class="pill-btn" data-tab="students">O'quvchilar</button>
-        <button class="pill-btn" data-tab="certs">Sertifikatlar</button>
+        <button class="pill-btn" data-tab="certs">Sertifikatlar <span id="navPendingCertBadge" class="pending-nav-badge" style="display:none;">0</span></button>
         <button class="pill-btn" data-tab="bsb">Baholash</button>
         <button class="pill-btn" data-tab="events">Tadbirlar</button>
         <button class="pill-btn" data-tab="leaderboard">Reyting</button>
@@ -151,10 +151,10 @@
           <span class="kpi-value" id="kpiTotalClasses">24</span>
           <span class="kpi-sub">Aniq va Tabiiy fanlar oqimlari →</span>
         </div>
-        <div class="kpi-card clickable" onclick="switchTab('certs')" title="Sertifikatlar reyestriga o'tish">
-          <span class="kpi-label">Sertifikatlar soni</span>
+        <div class="kpi-card clickable" onclick="switchTab('certs')" title="Sertifikatlar reyestri va tekshiruviga o'tish">
+          <span class="kpi-label">Tasdiqlangan sertifikatlar</span>
           <span class="kpi-value" id="kpiTotalCerts" style="color:var(--accent);">0</span>
-          <span class="kpi-sub">IELTS, SAT, CEFR, IT, Olimpiadalar →</span>
+          <span class="kpi-sub" id="kpiCertsSub">IELTS, SAT, CEFR, IT, Olimpiadalar →</span>
         </div>
         <div class="kpi-card clickable" onclick="switchTab('bsb')" title="Baholash bo'limiga o'tish">
           <span class="kpi-label">O'rtacha CHSB ko'rsatkichi</span>
@@ -311,17 +311,44 @@
       </div>
     </section>
 
-    <!-- 4. TAB: CERTIFICATES (SERTIFIKATLAR) -->
+    <!-- 4. TAB: CERTIFICATES (SERTIFIKATLAR VA TEKSHIRUV) -->
     <section id="tab-certs" class="tab-pane" style="display:none;">
       <div class="section-head">
         <div>
-          <h1>Sertifikatlar reyestri</h1>
-          <p>O'quvchilar tomonidan qo'lga kiritilgan xalqaro va respublika darajasidagi sertifikatlar</p>
+          <h1>Yutuqlar va Sertifikatlar tekshiruvi</h1>
+          <p>O'quvchilar yuborgan sertifikatlarni rasm va QR-kod bilan solishtiring. Faqat tasdiqlangani reyting va rasmiy hisobotlarga qo'shiladi.</p>
         </div>
         <div style="display:flex; gap:10px; flex-wrap:wrap;">
           <button class="btn primary" onclick="openCertModal()">+ Sertifikat qo'shish</button>
-          <button class="btn" onclick="openBulkCertModal()" style="background:rgba(52,199,89,0.14); color:var(--green); border-color:rgba(52,199,89,0.3); font-weight:600;">👥 Ommaviy qo'shish (Ko'p sertifikat)</button>
+          <button class="btn" onclick="openBulkCertModal()" style="background:rgba(52,199,89,0.14); color:var(--green); border-color:rgba(52,199,89,0.3); font-weight:600;">👥 Ommaviy qo'shish</button>
           <button class="btn" onclick="openReportModal('certs', '')">Sertifikatlar hisoboti</button>
+        </div>
+      </div>
+
+      <!-- STATUS SUB-TABS & VIEW TOGGLE -->
+      <div class="cert-mod-bar">
+        <div class="cert-status-tabs" id="certStatusTabs">
+          <button type="button" class="cert-st-tab" data-status="KUTILMOQDA" onclick="setCertStatusTab('KUTILMOQDA')">
+            ⏳ Tekshiruvda <span class="st-cnt pending" id="cntCertPending">0</span>
+          </button>
+          <button type="button" class="cert-st-tab active" data-status="TASDIQLANGAN" onclick="setCertStatusTab('TASDIQLANGAN')">
+            ✅ Tasdiqlangan <span class="st-cnt approved" id="cntCertApproved">0</span>
+          </button>
+          <button type="button" class="cert-st-tab" data-status="RAD_ETILGAN" onclick="setCertStatusTab('RAD_ETILGAN')">
+            ❌ Rad etilgan <span class="st-cnt rejected" id="cntCertRejected">0</span>
+          </button>
+          <button type="button" class="cert-st-tab" data-status="ALL" onclick="setCertStatusTab('ALL')">
+            📋 Barchasi <span class="st-cnt all" id="cntCertAll">0</span>
+          </button>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn small" id="btnApproveAllPending" onclick="approveAllPendingCerts()" style="display:none; background:rgba(52,199,89,0.16); color:var(--green); border-color:rgba(52,199,89,0.35); font-weight:600;">
+            ✅ Barchasini tasdiqlash
+          </button>
+          <div class="cert-view-switch">
+            <button type="button" class="btn small" id="btnCertViewCards" onclick="setCertViewMode('cards')">🃏 Kartochka</button>
+            <button type="button" class="btn small" id="btnCertViewTable" onclick="setCertViewMode('table')">📊 Jadval</button>
+          </div>
         </div>
       </div>
 
@@ -345,7 +372,7 @@
             <option value="student">O'quvchi bo'yicha (A-Z)</option>
             <option value="class">Sinf bo'yicha</option>
           </select>
-          <input type="text" id="certSearchInput" class="search-input" placeholder="O'quvchi, sertifikat yoki ball bo'yicha...">
+          <input type="text" id="certSearchInput" class="search-input" placeholder="O'quvchi, sertifikat, ball yoki izoh bo'yicha...">
           <span class="tag tag-gray" id="certCountBadge" style="margin-left:auto;">0 ta</span>
         </div>
 
@@ -357,20 +384,24 @@
           </div>
         </div>
 
-        <div class="table-wrap">
+        <!-- VISUAL VERIFICATION CARDS CONTAINER -->
+        <div id="certsCardsContainer" class="cert-verify-list" style="display:none;"></div>
+
+        <!-- COMPACT TABLE CONTAINER -->
+        <div class="table-wrap" id="certsTableContainer">
           <table>
             <thead>
               <tr>
                 <th style="width:36px;"><input type="checkbox" id="certSelectAllCb" onchange="toggleSelectAllCerts(this.checked)" title="Barchasini belgilash"></th>
                 <th>ID</th>
+                <th>Holat</th>
                 <th>O'quvchi</th>
                 <th>Sinf</th>
                 <th>Yo'nalish</th>
                 <th>Sertifikat nomi</th>
-                <th>Ball / Natija</th>
-                <th>Tashkilot</th>
+                <th>Ball</th>
+                <th>QR-kod</th>
                 <th>Sana</th>
-                <th>Yuborgan</th>
                 <th>Fayl</th>
                 <th>Amal</th>
               </tr>
@@ -1790,6 +1821,6 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=3.3"></script>
+  <script src="/app.js?v=3.4"></script>
 </body>
 </html>

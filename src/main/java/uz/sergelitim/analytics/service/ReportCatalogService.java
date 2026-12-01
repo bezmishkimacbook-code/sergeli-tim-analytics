@@ -201,7 +201,7 @@ public class ReportCatalogService {
         String targetScope = (String) rep.get("targetScope");
 
         List<Student> students = studentService.getAllStudents();
-        List<Certificate> certs = certificateService.getAllCertificates();
+        List<Certificate> certs = certificateService.getVerifiedCertificates();
         List<SchoolEvent> events = eventService.getAllEvents();
         List<SchoolClass> classes = classService.getAllClasses();
 

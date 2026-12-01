@@ -57,6 +57,7 @@ public class TelegramBotService {
     private final StudentService studentService;
     private final CertificateService certificateService;
     private final DatabaseService db;
+    private final QrScannerService qrScannerService;
 
     private TelegramBot bot;
 
@@ -156,11 +157,64 @@ public class TelegramBotService {
     public TelegramBotService(ClassService classService,
                               StudentService studentService,
                               CertificateService certificateService,
-                              DatabaseService db) {
+                              DatabaseService db,
+                              QrScannerService qrScannerService) {
         this.classService = classService;
         this.studentService = studentService;
         this.certificateService = certificateService;
         this.db = db;
+        this.qrScannerService = qrScannerService;
+    }
+
+    private void prepareBotSubmittedCert(Certificate c, long chatId) {
+        c.setVerified(false);
+        c.setStatus("KUTILMOQDA");
+        c.setSubmittedChatId(chatId);
+        if (c.getFileUrl() != null && !c.getFileUrl().isBlank()) {
+            QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(c.getFileUrl());
+            c.setQrDetected(qr.detected());
+            c.setQrContent(qr.content());
+        } else {
+            c.setQrDetected(false);
+            c.setQrContent("");
+        }
+    }
+
+    public void notifyCertReview(Certificate cert) {
+        if (bot == null || cert == null || cert.getSubmittedChatId() == null) return;
+        long chatId = cert.getSubmittedChatId();
+        String st = cert.getStatus() != null ? cert.getStatus().toUpperCase(Locale.ROOT) : "";
+        String studentName = cert.getStudentName() != null ? cert.getStudentName() : "O'quvchi";
+        String cls = cert.getClassCode() != null ? cert.getClassCode() : "-";
+        String title = cert.getTitle() != null ? cert.getTitle() : "Sertifikat";
+        String score = (cert.getScore() != null && !cert.getScore().isBlank() && !"-".equals(cert.getScore()))
+                ? " (" + cert.getScore() + ")" : "";
+        String note = (cert.getReviewNote() != null && !cert.getReviewNote().isBlank())
+                ? cert.getReviewNote().trim() : "";
+
+        if ("TASDIQLANGAN".equals(st)) {
+            String noteLine = !note.isEmpty() ? "\n• **Izoh:** " + note : "";
+            String msg = String.format("""
+                ✅ **Sertifikatingiz TASDIQLANDI!**
+
+                • **O'quvchi:** %s (%s)
+                • **Sertifikat:** %s%s%s
+                • **Holati:** Rasmiy reyting va hisobotlarga qo'shildi 🏆
+                """, studentName, cls, title, score, noteLine);
+            sendMd(chatId, msg);
+        } else if ("RAD_ETILGAN".equals(st)) {
+            String reason = !note.isEmpty() ? note : "Ma'lumotlar yoki QR-kod tasdiqlanmadi.";
+            String msg = String.format("""
+                ❌ **Sertifikatingiz RAD ETILDI!**
+
+                • **O'quvchi:** %s (%s)
+                • **Sertifikat:** %s%s
+                • **Izoh (Sabab):** %s
+
+                💡 *Iltimos, haqiqiy va QR-kodi tiniq ko'rinadigan sertifikat rasmini qayta yuboring.*
+                """, studentName, cls, title, score, reason);
+            sendMd(chatId, msg);
+        }
     }
 
     public static class UserSession {
@@ -1064,8 +1118,8 @@ public class TelegramBotService {
         c.setIssuer(info.issuer);
         c.setIssueDate(java.time.LocalDate.now().toString());
         c.setFileUrl(fileUrl != null ? fileUrl : "");
-        c.setVerified(true);
         c.setSubmittedBy(sender);
+        prepareBotSubmittedCert(c, chatId);
         certificateService.saveCertificate(c);
 
         if (c.getId() != null) {
@@ -1076,8 +1130,11 @@ public class TelegramBotService {
             String dupNote = possibleDup
                     ? "\n⚠️ *Diqqat: ushbu o'quvchida xuddi shunday sertifikat bazada avval ham bor edi. Agar tasodifan ikki marta yuborilgan bo'lsa, quyidagi tugma bilan bekor qiling.*"
                     : "";
+            String qrStatus = c.isQrDetected()
+                    ? "Aniqlangan ✅"
+                    : "Topilmadi ⚠️ (rasm tiniqligini tekshiring)";
             String msg = String.format("""
-                🎉 **Sertifikat muvaffaqiyatli saqlandi!**
+                ⏳ **Sertifikat tekshiruvga yuborildi!**
 
                 • **O'quvchi:** %s
                 • **Sinf:** %s (%s)
@@ -1085,7 +1142,8 @@ public class TelegramBotService {
                 • **Ball / Natija:** %s
                 • **Tashkilot:** %s
                 • **Rasm:** %s
-                • **Holati:** Rasmiy monitoring portaliga joylandi ✅%s
+                • **QR-kod tekshiruvi:** %s
+                • **Holati:** Admin tekshiruvida ⏳ *(tasdiqlangach sizga xabar keladi)*%s
                 """,
                 info.student.getFullName(),
                 info.schoolClass.getCode(),
@@ -1094,6 +1152,7 @@ public class TelegramBotService {
                 info.score,
                 info.issuer,
                 (fileUrl != null && !fileUrl.isBlank()) ? "Biriktirildi 📸" : "Biriktirilmadi (faqat matn)",
+                qrStatus,
                 dupNote
             );
 
@@ -1741,8 +1800,8 @@ public class TelegramBotService {
                 cert.setIssuer(inferIssuer(cat, title));
                 cert.setIssueDate(java.time.LocalDate.now().toString());
                 cert.setFileUrl(fileUrl);
-                cert.setVerified(true);
                 cert.setSubmittedBy(sender);
+                prepareBotSubmittedCert(cert, chatId);
 
                 certificateService.saveCertificate(cert);
                 if (cert.getId() != null) {
@@ -1751,8 +1810,9 @@ public class TelegramBotService {
                 sessions.remove(chatId);
 
                 String dupNote = possibleDup ? "\n⚠️ *Diqqat: shunga o'xshash sertifikat bazada avval ham bor edi.*" : "";
+                String qrStatus = cert.isQrDetected() ? "Aniqlangan ✅" : "Topilmadi ⚠️";
                 String success = String.format("""
-                    🎉 **Sertifikat muvaffaqiyatli qabul qilindi!**
+                    ⏳ **Sertifikat tekshiruvga yuborildi!**
                     
                     • **O'quvchi:** %s
                     • **Sinf:** %s (%s)
@@ -1760,7 +1820,8 @@ public class TelegramBotService {
                     • **Sertifikat:** %s
                     • **Natija/Ball:** %s
                     • **Tashkilot:** %s
-                    • **Holati:** Tasdiqlandi va saytga joylandi ✅%s
+                    • **QR-kod:** %s
+                    • **Holati:** Admin tekshiruvida ⏳ *(tasdiqlangach xabar keladi)*%s
                     """,
                     session.student.getFullName(),
                     session.schoolClass.getCode(),
@@ -1769,6 +1830,7 @@ public class TelegramBotService {
                     cert.getTitle(),
                     cert.getScore(),
                     cert.getIssuer(),
+                    qrStatus,
                     dupNote
                 );
                 InlineKeyboardMarkup afterKb = new InlineKeyboardMarkup(new InlineKeyboardButton[]{
@@ -1942,8 +2004,8 @@ public class TelegramBotService {
                 c.setIssuer(iss);
                 c.setIssueDate(java.time.LocalDate.now().toString());
                 c.setFileUrl(fUrl != null ? fUrl : "");
-                c.setVerified(true);
                 c.setSubmittedBy(sender);
+                prepareBotSubmittedCert(c, chatId);
                 certificateService.saveCertificate(c);
                 if (c.getId() != null) savedIds.add(c.getId());
 
@@ -1952,6 +2014,7 @@ public class TelegramBotService {
                         .append(matchedClass.getLegacyCode()).append(") — ")
                         .append(bCert);
                 if (!"-".equals(sc)) sb.append(" [").append(sc).append("]");
+                sb.append(c.isQrDetected() ? " [QR ✅]" : " [QR ⚠️]");
                 sb.append("\n");
             }
 
@@ -1961,7 +2024,7 @@ public class TelegramBotService {
             }
             if (!savedIds.isEmpty()) lastCertsPerUser.put(chatId, savedIds);
 
-            sb.append("\n• **Jami saqlandi:** ").append(added).append(" ta sertifikat (").append(fileUrls.size()).append(" ta rasm) ✅");
+            sb.append("\n• **Tekshiruvga yuborildi:** ").append(added).append(" ta sertifikat (").append(fileUrls.size()).append(" ta rasm) ⏳\n• *Admin tasdiqlagach sizga xabar keladi.*");
             if (!skipped.isEmpty()) {
                 sb.append("\n\n⚠️ **Saqlanmagan bloklar (").append(skipped.size()).append(" ta):**\n• ")
                         .append(String.join("\n• ", skipped));
@@ -2050,8 +2113,8 @@ public class TelegramBotService {
             c.setIssuer(rawIssuer != null && !rawIssuer.isBlank() ? rawIssuer : inferIssuer(cat, rawCert));
             c.setIssueDate(java.time.LocalDate.now().toString());
             c.setFileUrl(mainFileUrl);
-            c.setVerified(true);
             c.setSubmittedBy(sender);
+            prepareBotSubmittedCert(c, chatId);
             certificateService.saveCertificate(c);
             savedList.add(c);
         }
@@ -2077,8 +2140,8 @@ public class TelegramBotService {
             c.setIssuer(rawIssuer != null && !rawIssuer.isBlank() ? rawIssuer : inferIssuer(cat, cTitle));
             c.setIssueDate(java.time.LocalDate.now().toString());
             c.setFileUrl(extraFileUrl);
-            c.setVerified(true);
             c.setSubmittedBy(sender);
+            prepareBotSubmittedCert(c, chatId);
             certificateService.saveCertificate(c);
             savedList.add(c);
         }
@@ -2094,8 +2157,8 @@ public class TelegramBotService {
                 c.setIssuer(rawIssuer != null && !rawIssuer.isBlank() ? rawIssuer : inferIssuer(cat, rawCert));
                 c.setIssueDate(java.time.LocalDate.now().toString());
                 c.setFileUrl(fileUrls.get(i));
-                c.setVerified(true);
                 c.setSubmittedBy(sender);
+                prepareBotSubmittedCert(c, chatId);
                 certificateService.saveCertificate(c);
                 savedList.add(c);
             }
@@ -2107,15 +2170,17 @@ public class TelegramBotService {
         }
 
         StringBuilder reply = new StringBuilder();
-        reply.append("✅ **Qabul qilindi va tizimga qo'shildi!**\n\n");
+        reply.append("⏳ **Tekshiruvga yuborildi!**\n\n");
         reply.append("• **Sinf:** ").append(matchedClass.getCode()).append(" (").append(matchedClass.getLegacyCode()).append(")\n");
         reply.append("• **O'quvchi:** ").append(matchedStudent.getFullName()).append("\n");
-        reply.append("• **Qo'shilgan sertifikatlar (").append(savedList.size()).append(" ta):**\n");
+        reply.append("• **Yuborilgan sertifikatlar (").append(savedList.size()).append(" ta):**\n");
         for (int i = 0; i < savedList.size(); i++) {
             Certificate sc = savedList.get(i);
-            reply.append("  ").append(i + 1).append(". ").append(sc.getTitle()).append(" (Ball: ").append(sc.getScore()).append(")\n");
+            reply.append("  ").append(i + 1).append(". ").append(sc.getTitle()).append(" (Ball: ").append(sc.getScore()).append(")")
+                    .append(sc.isQrDetected() ? " [QR ✅]" : " [QR ⚠️]").append("\n");
         }
         reply.append("• **Fayllar:** ").append(fileUrls.size()).append(" ta rasm biriktirildi 📸\n");
+        reply.append("• **Holati:** Admin tekshiruvida ⏳ *(tasdiqlangach sizga xabar keladi)*\n");
 
         InlineKeyboardMarkup cancelMarkup = new InlineKeyboardMarkup(
             new InlineKeyboardButton("❌ Xatolik ketdi (Oxirgisini bekor qilish)").callbackData("cancel_last_cert")
@@ -2287,8 +2352,8 @@ public class TelegramBotService {
             c.setIssuer(issuer);
             c.setIssueDate(java.time.LocalDate.now().toString());
             c.setFileUrl(fileUrl != null ? fileUrl : "");
-            c.setVerified(true);
             c.setSubmittedBy(sender);
+            prepareBotSubmittedCert(c, chatId);
             certificateService.saveCertificate(c);
 
             if (c.getId() != null) {
@@ -2300,6 +2365,7 @@ public class TelegramBotService {
                     .append(rowClass.getLegacyCode()).append(") — ")
                     .append(certDetails);
             if (!"-".equals(score)) sb.append(" [").append(score).append("]");
+            sb.append(c.isQrDetected() ? " [QR ✅]" : " [QR ⚠️]");
             sb.append("\n");
         }
 
@@ -2324,7 +2390,7 @@ public class TelegramBotService {
             lastCertsPerUser.put(chatId, savedIds);
         }
 
-        sb.append("\n• **Jami saqlandi:** ").append(addedCount).append(" ta sertifikat (").append(fileUrls.size()).append(" ta rasm) ✅");
+        sb.append("\n• **Tekshiruvga yuborildi:** ").append(addedCount).append(" ta sertifikat (").append(fileUrls.size()).append(" ta rasm) ⏳\n• *Admin tasdiqlagach sizga xabar keladi.*");
         if (!skippedLines.isEmpty()) {
             sb.append("\n\n⚠️ **Saqlanmagan qatorlar (").append(skippedLines.size()).append(" ta):**\n");
             for (String sk : skippedLines) {
@@ -2375,14 +2441,15 @@ public class TelegramBotService {
             c.setIssuer(issuer);
             c.setIssueDate(java.time.LocalDate.now().toString());
             c.setFileUrl(fileUrl != null ? fileUrl : "");
-            c.setVerified(true);
             c.setSubmittedBy(sender);
+            prepareBotSubmittedCert(c, chatId);
             certificateService.saveCertificate(c);
 
             if (c.getId() != null) savedIds.add(c.getId());
             count++;
             sb.append(count).append(". ").append(certLine);
             if (!"-".equals(score)) sb.append(" [").append(score).append("]");
+            sb.append(c.isQrDetected() ? " [QR ✅]" : " [QR ⚠️]");
             sb.append("\n");
         }
 
@@ -2395,7 +2462,7 @@ public class TelegramBotService {
             lastCertsPerUser.put(chatId, savedIds);
         }
 
-        sb.append("\n• **Jami:** ").append(count).append(" ta sertifikat (").append(fileUrls.size()).append(" ta rasm) ✅");
+        sb.append("\n• **Tekshiruvga yuborildi:** ").append(count).append(" ta sertifikat (").append(fileUrls.size()).append(" ta rasm) ⏳\n• *Admin tasdiqlagach sizga xabar keladi.*");
         InlineKeyboardMarkup cancelMarkup = new InlineKeyboardMarkup(
             new InlineKeyboardButton("❌ Xatolik ketdi (Oxirgi " + count + " tasini bekor qilish)").callbackData("cancel_last_cert")
         );
@@ -2430,6 +2497,7 @@ public class TelegramBotService {
         }
 
         List<Long> savedIds = new ArrayList<>();
+        int qrFoundCnt = 0;
         for (int i = 0; i < fileUrls.size(); i++) {
             String fUrl = fileUrls.get(i);
             Certificate c = new Certificate();
@@ -2440,8 +2508,9 @@ public class TelegramBotService {
             c.setIssuer(info.issuer);
             c.setIssueDate(java.time.LocalDate.now().toString());
             c.setFileUrl(fUrl != null ? fUrl : "");
-            c.setVerified(true);
             c.setSubmittedBy(sender);
+            prepareBotSubmittedCert(c, chatId);
+            if (c.isQrDetected()) qrFoundCnt++;
             certificateService.saveCertificate(c);
             if (c.getId() != null) savedIds.add(c.getId());
         }
@@ -2450,19 +2519,22 @@ public class TelegramBotService {
         }
 
         String msg = String.format("""
-            🎉 **Muvaffaqiyatli saqlandi!**
+            ⏳ **Tekshiruvga yuborildi!**
 
             • **O'quvchi:** %s
             • **Sinf:** %s (%s)
             • **Sertifikat:** %s (%s)
             • **Biriktirilgan rasmlar soni:** %d ta 📸
-            • **Holati:** Sayt va monitoring bazasiga joylandi ✅
+            • **QR-kod aniqlanganlar:** %d / %d ta
+            • **Holati:** Admin tekshiruvida ⏳ *(tasdiqlangach sizga xabar keladi)*
             """,
                 info.student.getFullName(),
                 info.schoolClass.getCode(),
                 info.schoolClass.getLegacyCode(),
                 info.certTitle,
                 info.score,
+                fileUrls.size(),
+                qrFoundCnt,
                 fileUrls.size()
         );
         InlineKeyboardMarkup cancelMarkup = new InlineKeyboardMarkup(

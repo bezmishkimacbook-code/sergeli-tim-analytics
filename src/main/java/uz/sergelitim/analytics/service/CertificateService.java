@@ -5,6 +5,8 @@ import uz.sergelitim.analytics.model.Certificate;
 import uz.sergelitim.analytics.repository.DatabaseService;
 
 import java.sql.*;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -14,6 +16,7 @@ import java.util.Map;
 public class CertificateService {
 
     private final DatabaseService db;
+    private static final DateTimeFormatter REVIEW_FMT = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
 
     public CertificateService(DatabaseService db) {
         this.db = db;
@@ -24,6 +27,7 @@ public class CertificateService {
         c.setId(rs.getLong("id"));
         c.setStudentId(rs.getLong("student_id"));
         c.setStudentName(rs.getString("student_name"));
+        c.setStudentPhone(rs.getString("student_phone"));
         c.setClassCode(rs.getString("class_code"));
         c.setCategory(rs.getString("category"));
         c.setTitle(rs.getString("title"));
@@ -31,7 +35,20 @@ public class CertificateService {
         c.setIssuer(rs.getString("issuer"));
         c.setIssueDate(rs.getString("issue_date"));
         c.setFileUrl(rs.getString("file_url"));
-        c.setVerified(rs.getInt("verified") == 1);
+        boolean verified = rs.getInt("verified") == 1;
+        c.setVerified(verified);
+        String st = rs.getString("status");
+        if (st == null || st.isBlank()) {
+            st = verified ? "TASDIQLANGAN" : "KUTILMOQDA";
+        }
+        c.setStatus(st);
+        c.setReviewNote(rs.getString("review_note"));
+        c.setReviewedBy(rs.getString("reviewed_by"));
+        c.setReviewedAt(rs.getString("reviewed_at"));
+        long chatIdVal = rs.getLong("submitted_chat_id");
+        c.setSubmittedChatId(rs.wasNull() ? null : chatIdVal);
+        c.setQrContent(rs.getString("qr_content"));
+        c.setQrDetected(rs.getInt("qr_detected") == 1);
         c.setSubmittedBy(rs.getString("submitted_by"));
         c.setCreatedAt(rs.getString("created_at"));
         return c;
@@ -39,7 +56,7 @@ public class CertificateService {
 
     private String baseSql() {
         return """
-            SELECT cert.*, s.full_name as student_name, c.code as class_code
+            SELECT cert.*, s.full_name as student_name, s.phone as student_phone, c.code as class_code
             FROM certificates cert
             JOIN students s ON cert.student_id = s.id
             JOIN classes c ON s.class_id = c.id
@@ -57,6 +74,46 @@ public class CertificateService {
             e.printStackTrace();
         }
         return list;
+    }
+
+    public List<Certificate> getVerifiedCertificates() {
+        List<Certificate> list = new ArrayList<>();
+        String sql = baseSql() + " WHERE cert.verified = 1 ORDER BY cert.id DESC";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) list.add(mapRow(rs));
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return list;
+    }
+
+    public List<Certificate> getPendingCertificates() {
+        List<Certificate> list = new ArrayList<>();
+        String sql = baseSql() + " WHERE cert.status = 'KUTILMOQDA' OR (cert.verified = 0 AND (cert.status IS NULL OR cert.status = '')) ORDER BY cert.id DESC";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql);
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) list.add(mapRow(rs));
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return list;
+    }
+
+    public Certificate getCertificateById(Long id) {
+        String sql = baseSql() + " WHERE cert.id = ?";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return mapRow(rs);
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return null;
     }
 
     public List<Certificate> getCertificatesByStudent(Long studentId) {
@@ -106,8 +163,22 @@ public class CertificateService {
     }
 
     public Certificate saveCertificate(Certificate c) {
+        String normalizedStatus = c.getStatus();
+        if (normalizedStatus == null || normalizedStatus.isBlank()) {
+            normalizedStatus = c.isVerified() ? "TASDIQLANGAN" : "KUTILMOQDA";
+        } else {
+            normalizedStatus = normalizedStatus.trim().toUpperCase();
+        }
+        boolean isVerified = "TASDIQLANGAN".equals(normalizedStatus);
+        c.setStatus(normalizedStatus);
+        c.setVerified(isVerified);
+
         if (c.getId() == null) {
-            String sql = "INSERT INTO certificates (student_id, category, title, score, issuer, issue_date, file_url, verified, submitted_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            String sql = """
+                INSERT INTO certificates
+                (student_id, category, title, score, issuer, issue_date, file_url, verified, status, review_note, reviewed_by, reviewed_at, submitted_chat_id, qr_content, qr_detected, submitted_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """;
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS)) {
                 ps.setLong(1, c.getStudentId());
@@ -117,8 +188,19 @@ public class CertificateService {
                 ps.setString(5, c.getIssuer());
                 ps.setString(6, c.getIssueDate());
                 ps.setString(7, c.getFileUrl() != null ? c.getFileUrl() : "");
-                ps.setInt(8, c.isVerified() ? 1 : 0);
-                ps.setString(9, c.getSubmittedBy() != null ? c.getSubmittedBy() : "Admin");
+                ps.setInt(8, isVerified ? 1 : 0);
+                ps.setString(9, normalizedStatus);
+                ps.setString(10, c.getReviewNote() != null ? c.getReviewNote() : "");
+                ps.setString(11, c.getReviewedBy() != null ? c.getReviewedBy() : "");
+                ps.setString(12, c.getReviewedAt() != null ? c.getReviewedAt() : "");
+                if (c.getSubmittedChatId() != null) {
+                    ps.setLong(13, c.getSubmittedChatId());
+                } else {
+                    ps.setNull(13, Types.INTEGER);
+                }
+                ps.setString(14, c.getQrContent() != null ? c.getQrContent() : "");
+                ps.setInt(15, c.isQrDetected() ? 1 : 0);
+                ps.setString(16, c.getSubmittedBy() != null ? c.getSubmittedBy() : "Admin");
                 ps.executeUpdate();
                 try (ResultSet rs = ps.getGeneratedKeys()) {
                     if (rs.next()) c.setId(rs.getLong(1));
@@ -127,7 +209,11 @@ public class CertificateService {
                 e.printStackTrace();
             }
         } else {
-            String sql = "UPDATE certificates SET student_id=?, category=?, title=?, score=?, issuer=?, issue_date=?, file_url=?, verified=? WHERE id=?";
+            String sql = """
+                UPDATE certificates
+                SET student_id=?, category=?, title=?, score=?, issuer=?, issue_date=?, file_url=?, verified=?, status=?, review_note=?, reviewed_by=?, reviewed_at=?, qr_content=?, qr_detected=?
+                WHERE id=?
+            """;
             try (Connection conn = db.getConnection();
                  PreparedStatement ps = conn.prepareStatement(sql)) {
                 ps.setLong(1, c.getStudentId());
@@ -137,14 +223,70 @@ public class CertificateService {
                 ps.setString(5, c.getIssuer());
                 ps.setString(6, c.getIssueDate());
                 ps.setString(7, c.getFileUrl() != null ? c.getFileUrl() : "");
-                ps.setInt(8, c.isVerified() ? 1 : 0);
-                ps.setLong(9, c.getId());
+                ps.setInt(8, isVerified ? 1 : 0);
+                ps.setString(9, normalizedStatus);
+                ps.setString(10, c.getReviewNote() != null ? c.getReviewNote() : "");
+                ps.setString(11, c.getReviewedBy() != null ? c.getReviewedBy() : "");
+                ps.setString(12, c.getReviewedAt() != null ? c.getReviewedAt() : "");
+                ps.setString(13, c.getQrContent() != null ? c.getQrContent() : "");
+                ps.setInt(14, c.isQrDetected() ? 1 : 0);
+                ps.setLong(15, c.getId());
                 ps.executeUpdate();
             } catch (SQLException e) {
                 e.printStackTrace();
             }
         }
         return c;
+    }
+
+    public Certificate reviewCertificate(Long id, String status, String reviewNote, String reviewedBy) {
+        String st = status != null ? status.trim().toUpperCase() : "TASDIQLANGAN";
+        if (!"TASDIQLANGAN".equals(st) && !"RAD_ETILGAN".equals(st) && !"KUTILMOQDA".equals(st)) {
+            st = "KUTILMOQDA";
+        }
+        boolean verified = "TASDIQLANGAN".equals(st);
+        String nowStr = "KUTILMOQDA".equals(st) ? "" : LocalDateTime.now().format(REVIEW_FMT);
+        String note = reviewNote != null ? reviewNote.trim() : "";
+        String reviewer = reviewedBy != null && !reviewedBy.isBlank() ? reviewedBy.trim() : "Admin";
+
+        String sql = "UPDATE certificates SET verified=?, status=?, review_note=?, reviewed_by=?, reviewed_at=? WHERE id=?";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, verified ? 1 : 0);
+            ps.setString(2, st);
+            ps.setString(3, note);
+            ps.setString(4, "KUTILMOQDA".equals(st) ? "" : reviewer);
+            ps.setString(5, nowStr);
+            ps.setLong(6, id);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return getCertificateById(id);
+    }
+
+    public List<Certificate> approveAllPending(String reviewedBy) {
+        List<Certificate> pending = getPendingCertificates();
+        List<Certificate> approved = new ArrayList<>();
+        for (Certificate c : pending) {
+            Certificate updated = reviewCertificate(c.getId(), "TASDIQLANGAN", "", reviewedBy);
+            if (updated != null) approved.add(updated);
+        }
+        return approved;
+    }
+
+    public Certificate updateQrInfo(Long id, boolean detected, String content) {
+        String sql = "UPDATE certificates SET qr_detected=?, qr_content=? WHERE id=?";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setInt(1, detected ? 1 : 0);
+            ps.setString(2, content != null ? content : "");
+            ps.setLong(3, id);
+            ps.executeUpdate();
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return getCertificateById(id);
     }
 
     public boolean deleteCertificate(Long id) {

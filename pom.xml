@@ -73,6 +73,18 @@
             <artifactId>commons-text</artifactId>
             <version>1.12.0</version>
         </dependency>
+
+        <!-- ZXing for local offline QR-code verification on certificate images -->
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>core</artifactId>
+            <version>3.5.3</version>
+        </dependency>
+        <dependency>
+            <groupId>com.google.zxing</groupId>
+            <artifactId>javase</artifactId>
+            <version>3.5.3</version>
+        </dependency>
     </dependencies>
 
     <build>

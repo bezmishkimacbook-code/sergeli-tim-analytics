@@ -32,6 +32,8 @@ public class ApiController {
     private final RoleService roleService;
     private final ReportCatalogService reportCatalogService;
     private final ZakovatService zakovatService;
+    private final QrScannerService qrScannerService;
+    private final TelegramBotService telegramBotService;
 
     @Value("${app.upload.dir:uploads}")
     private String uploadDir;
@@ -44,7 +46,9 @@ public class ApiController {
                          ReportExportService reportExportService,
                          RoleService roleService,
                          ReportCatalogService reportCatalogService,
-                         ZakovatService zakovatService) {
+                         ZakovatService zakovatService,
+                         QrScannerService qrScannerService,
+                         TelegramBotService telegramBotService) {
         this.classService = classService;
         this.studentService = studentService;
         this.certificateService = certificateService;
@@ -54,6 +58,8 @@ public class ApiController {
         this.roleService = roleService;
         this.reportCatalogService = reportCatalogService;
         this.zakovatService = zakovatService;
+        this.qrScannerService = qrScannerService;
+        this.telegramBotService = telegramBotService;
     }
 
     // ================= CLASSES =================
@@ -206,15 +212,86 @@ public class ApiController {
     // ================= CERTIFICATES =================
     @GetMapping("/certificates")
     public List<Certificate> getCertificates(@RequestParam(required = false) Long studentId,
-                                             @RequestParam(required = false) String classCode) {
-        if (studentId != null) return certificateService.getCertificatesByStudent(studentId);
-        if (classCode != null) return certificateService.getCertificatesByClass(classCode);
-        return certificateService.getAllCertificates();
+                                             @RequestParam(required = false) String classCode,
+                                             @RequestParam(required = false) String status) {
+        List<Certificate> list;
+        if (studentId != null) list = certificateService.getCertificatesByStudent(studentId);
+        else if (classCode != null) list = certificateService.getCertificatesByClass(classCode);
+        else list = certificateService.getAllCertificates();
+
+        if (status != null && !status.isBlank() && !"ALL".equalsIgnoreCase(status)) {
+            String targetStatus = status.trim().toUpperCase(Locale.ROOT);
+            list = list.stream()
+                    .filter(c -> targetStatus.equalsIgnoreCase(c.getStatus()))
+                    .toList();
+        }
+        return list;
     }
 
     @PostMapping("/certificates")
     public Certificate saveCertificate(@RequestBody Certificate c) {
+        if (c.getStatus() == null || c.getStatus().isBlank()) {
+            c.setStatus(c.isVerified() ? "TASDIQLANGAN" : "KUTILMOQDA");
+        }
+        if (c.getFileUrl() != null && !c.getFileUrl().isBlank() && !c.isQrDetected()) {
+            QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(c.getFileUrl());
+            c.setQrDetected(qr.detected());
+            c.setQrContent(qr.content());
+        }
         return certificateService.saveCertificate(c);
+    }
+
+    @PostMapping("/certificates/{id}/review")
+    public ResponseEntity<?> reviewCertificate(@PathVariable Long id, @RequestBody Map<String, Object> body) {
+        Certificate existing = certificateService.getCertificateById(id);
+        if (existing == null) {
+            return ResponseEntity.notFound().build();
+        }
+        String status = body.get("status") != null ? String.valueOf(body.get("status")).trim().toUpperCase(Locale.ROOT) : "TASDIQLANGAN";
+        String reviewNote = body.get("reviewNote") != null ? String.valueOf(body.get("reviewNote")).trim() : "";
+        String reviewedBy = body.get("reviewedBy") != null && !String.valueOf(body.get("reviewedBy")).isBlank()
+                ? String.valueOf(body.get("reviewedBy")).trim() : "Mr_Life";
+
+        if ("RAD_ETILGAN".equals(status) && reviewNote.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Rad etish sababi (Izoh) kiritilishi shart!"));
+        }
+
+        Certificate updated = certificateService.reviewCertificate(id, status, reviewNote, reviewedBy);
+        if (updated != null && ("TASDIQLANGAN".equals(status) || "RAD_ETILGAN".equals(status))) {
+            try {
+                telegramBotService.notifyCertReview(updated);
+            } catch (Exception ignored) {}
+        }
+        return ResponseEntity.ok(Map.of("success", true, "certificate", updated));
+    }
+
+    @PostMapping("/certificates/{id}/scan-qr")
+    public ResponseEntity<?> scanCertificateQr(@PathVariable Long id) {
+        Certificate existing = certificateService.getCertificateById(id);
+        if (existing == null) {
+            return ResponseEntity.notFound().build();
+        }
+        QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(existing.getFileUrl());
+        Certificate updated = certificateService.updateQrInfo(id, qr.detected(), qr.content());
+        return ResponseEntity.ok(Map.of(
+                "success", true,
+                "qrDetected", qr.detected(),
+                "qrContent", qr.content(),
+                "certificate", updated
+        ));
+    }
+
+    @PostMapping("/certificates/approve-all-pending")
+    public ResponseEntity<?> approveAllPending(@RequestBody(required = false) Map<String, Object> body) {
+        String reviewer = (body != null && body.get("reviewedBy") != null && !String.valueOf(body.get("reviewedBy")).isBlank())
+                ? String.valueOf(body.get("reviewedBy")).trim() : "Mr_Life";
+        List<Certificate> approved = certificateService.approveAllPending(reviewer);
+        for (Certificate c : approved) {
+            try {
+                telegramBotService.notifyCertReview(c);
+            } catch (Exception ignored) {}
+        }
+        return ResponseEntity.ok(Map.of("success", true, "approvedCount", approved.size()));
     }
 
     @DeleteMapping("/certificates/{id}")
@@ -347,7 +424,13 @@ public class ApiController {
         try (FileOutputStream fos = new FileOutputStream(target.toFile())) {
             fos.write(file.getBytes());
         }
-        return Map.of("success", true, "fileUrl", "/uploads/" + name);
+        QrScannerService.QrScanResult qr = qrScannerService.scanFile(target.toFile());
+        return Map.of(
+                "success", true,
+                "fileUrl", "/uploads/" + name,
+                "qrDetected", qr.detected(),
+                "qrContent", qr.content()
+        );
     }
 
     @PostMapping("/certificates/bulk")
@@ -416,7 +499,13 @@ public class ApiController {
                 c.setIssueDate(java.time.LocalDate.now().toString());
                 c.setFileUrl(fUrl);
                 c.setVerified(true);
+                c.setStatus("TASDIQLANGAN");
                 c.setSubmittedBy("Admin (Ommaviy)");
+                if (fUrl != null && !fUrl.isBlank()) {
+                    QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(fUrl);
+                    c.setQrDetected(qr.detected());
+                    c.setQrContent(qr.content());
+                }
                 certificateService.saveCertificate(c);
                 saved.add(c);
             }
@@ -489,7 +578,13 @@ public class ApiController {
             c.setIssueDate(java.time.LocalDate.now().toString());
             c.setFileUrl(fUrl);
             c.setVerified(true);
+            c.setStatus("TASDIQLANGAN");
             c.setSubmittedBy("Admin (Ommaviy)");
+            if (fUrl != null && !fUrl.isBlank()) {
+                QrScannerService.QrScanResult qr = qrScannerService.scanFromUploadUrl(fUrl);
+                c.setQrDetected(qr.detected());
+                c.setQrContent(qr.content());
+            }
             certificateService.saveCertificate(c);
             saved.add(c);
         }
@@ -596,7 +691,9 @@ public class ApiController {
 
         int totalStudents = students.size();
         int totalClasses = classes.size();
-        int totalCerts = certs.size();
+        int totalCerts = (int) certs.stream().filter(Certificate::isVerified).count();
+        int pendingCerts = (int) certs.stream().filter(c -> "KUTILMOQDA".equalsIgnoreCase(c.getStatus())).count();
+        int rejectedCerts = (int) certs.stream().filter(c -> "RAD_ETILGAN".equalsIgnoreCase(c.getStatus())).count();
         double avgFinal = students.stream().mapToDouble(Student::getAvgFinal).filter(v -> v > 0).average().orElse(0.0);
         double avgChsb = students.stream().mapToDouble(Student::getAvgChsb).filter(v -> v > 0).average().orElse(0.0);
 
@@ -604,6 +701,8 @@ public class ApiController {
         res.put("totalStudents", totalStudents);
         res.put("totalClasses", totalClasses);
         res.put("totalCertificates", totalCerts);
+        res.put("pendingCertificates", pendingCerts);
+        res.put("rejectedCertificates", rejectedCerts);
         res.put("totalEvents", events.size());
         res.put("avgFinal", Math.round(avgFinal * 10.0) / 10.0);
         res.put("avgChsb", Math.round(avgChsb * 10.0) / 10.0);
