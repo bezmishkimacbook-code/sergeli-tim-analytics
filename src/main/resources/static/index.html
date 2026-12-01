@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Sergeli TIM — Tahliliy Monitoring Tizimi</title>
   <link rel="icon" href="/logo.webp">
-  <link rel="stylesheet" href="/styles.css?v=3.0">
+  <link rel="stylesheet" href="/styles.css?v=3.1">
   <!-- Chart.js for beautiful analytical graphs -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -649,38 +649,56 @@
       <div class="cabinet-grid" id="cabinetCardsGrid"></div>
     </section>
 
-    <!-- 10. TAB: 50 TAHLILIY HISOBOTLAR KATALOGI (CATALOG) -->
+    <!-- 10. TAB: TAHLILIY HISOBOTLAR MARKAZI (CATALOG) -->
     <section id="tab-catalog" class="tab-pane" style="display:none;">
       <div class="section-head">
         <div>
-          <div style="display:flex; align-items:center; gap:8px;">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <h1>Tahliliy Hisobotlar Markazi</h1>
-            <span class="badge" style="background:#0071e3; color:#fff;">Rasmiy Tahlil va Hujjatlar</span>
+            <span class="badge" style="background:#0071e3; color:#fff;">1 bosishda yuklab olish</span>
           </div>
-          <p>Tadbirlar, CHSB baholash, Vazirlar faoliyati, Sport chempionatlari va Zakovat ligalari reyestri</p>
+          <p>sergelitim.uz to'liq hisoboti, har bir tadbir, Futbol Direktor Kubogi, Zakovat ligalari, CHSB va sertifikatlar</p>
         </div>
         <div>
-          <button class="btn primary" onclick="openReportModal('school', '')">+ Maxsus hisobot shakllantirish</button>
+          <button class="btn primary" onclick="openReportModal('school', '')">+ Maxsus hisobot tuzish</button>
         </div>
       </div>
 
-      <!-- CATALOG FILTER & SEARCH BAR -->
+      <!-- 1. SPOTLIGHT QUICK REPORTS (1-CLICK DOWNLOAD) -->
+      <div class="reports-spotlight-grid" id="reportsSpotlightGrid"></div>
+
+      <!-- 2. PER-EVENT INSTANT REPORT PICKER -->
+      <div class="event-report-picker-card">
+        <div style="min-width:220px;">
+          <div style="font-weight:700; font-size:14.5px;">📅 Alohida tadbir bo'yicha hisobot</div>
+          <div style="font-size:12px; color:var(--muted);">Istalgan tadbirni tanlang va darhol yuklab oling</div>
+        </div>
+        <select id="catalogEventSelect" class="form-control" style="flex:1; min-width:240px;"></select>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button class="fmt-badge-btn fmt-xlsx" onclick="downloadSelectedEventReport('xlsx')">⬇ Excel (XLSX)</button>
+          <button class="fmt-badge-btn fmt-docx" onclick="downloadSelectedEventReport('docx')">⬇ Word (DOCX)</button>
+          <button class="fmt-badge-btn fmt-pdf" onclick="downloadSelectedEventReport('pdf')">⬇ PDF</button>
+        </div>
+      </div>
+
+      <!-- 3. CATALOG FILTER & SEARCH BAR -->
       <div class="catalog-filter-bar">
-        <div class="search-box" style="flex:1; min-width:260px;">
-          <input type="text" id="catalogSearchInput" class="form-control" placeholder="Hisobot kodi yoki nomi bo'yicha qidiruv (masalan: Tadbir, CHSB, Zakovat, Sport, Vazirlar)..." oninput="filterReportCatalog()">
+        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+          <input type="text" id="catalogSearchInput" class="form-control" style="flex:1; min-width:240px;" placeholder="🔍 Hisobot kodi yoki nomi bo'yicha qidirish (masalan: Zakovat, Futbol, CHSB, Sertifikat)..." oninput="filterReportCatalog()">
+          <span class="tag tag-gray" id="catalogCountBadge">0 ta hisobot</span>
         </div>
         <div class="filter-pills" id="catalogCategoryPills">
           <button class="pill-btn active" onclick="setCatalogFilter('ALL')">Barchasi</button>
-          <button class="pill-btn" onclick="setCatalogFilter('SERTIFIKAT')">Sertifikatlar</button>
-          <button class="pill-btn" onclick="setCatalogFilter('TADBIR')">Tadbirlar va Davomat</button>
-          <button class="pill-btn" onclick="setCatalogFilter('CHSB')">CHSB va Baholar</button>
-          <button class="pill-btn" onclick="setCatalogFilter('VAZIRLIK')">Vazirlar faoliyati (KPI)</button>
-          <button class="pill-btn" onclick="setCatalogFilter('SPORT')">Chempionatlar (Sport Full)</button>
-          <button class="pill-btn" onclick="setCatalogFilter('ZAKOVAT')">Zakovat ligalari (5-7 | 8-11)</button>
+          <button class="pill-btn" onclick="setCatalogFilter('TADBIR')">📅 Tadbirlar</button>
+          <button class="pill-btn" onclick="setCatalogFilter('SPORT')">⚽ Sport / Chempionatlar</button>
+          <button class="pill-btn" onclick="setCatalogFilter('ZAKOVAT')">🧠 Zakovat (5-7 | 8-11)</button>
+          <button class="pill-btn" onclick="setCatalogFilter('SERTIFIKAT')">📜 Sertifikatlar</button>
+          <button class="pill-btn" onclick="setCatalogFilter('CHSB')">📊 CHSB va Baholar</button>
+          <button class="pill-btn" onclick="setCatalogFilter('VAZIRLIK')">🏛 Vazirlar (KPI)</button>
         </div>
       </div>
 
-      <!-- CATALOG GRID / LIST -->
+      <!-- 4. CLEAN 2-COLUMN CATALOG GRID -->
       <div class="catalog-list" id="reportCatalogList"></div>
     </section>
 
@@ -1779,6 +1797,6 @@
     </div>
   </footer>
 
-  <script src="/app.js?v=3.0"></script>
+  <script src="/app.js?v=3.1"></script>
 </body>
 </html>

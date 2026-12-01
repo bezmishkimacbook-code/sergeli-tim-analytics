@@ -2627,8 +2627,183 @@ function openMinistryReports(category) {
   setCatalogFilter(category);
 }
 
-// ================= 50 STRATEGIC REPORTS CATALOG =================
+// ================= STRATEGIC REPORTS CATALOG (REDESIGNED V1.2.1) =================
+function renderCatalogSpotlight() {
+  const grid = document.getElementById('reportsSpotlightGrid');
+  const evSel = document.getElementById('catalogEventSelect');
+  const evCount = (state.events || []).length;
+  const zakCount = (zakovatTeams || []).length || 20;
+  const certCount = (state.certificates || []).length;
+  const bsbCount = (state.bsbList || []).length;
+
+  if (evSel) {
+    const prev = evSel.value;
+    evSel.innerHTML = (state.events || []).length === 0
+      ? '<option value="">Tadbirlar mavjud emas</option>'
+      : state.events.map(e => `<option value="${e.id}">${escapeHtml(e.eventDate || '')} — ${escapeHtml(e.title)} (${escapeHtml(e.category || '')})</option>`).join('');
+    if (prev && state.events.some(e => String(e.id) === prev)) evSel.value = prev;
+  }
+
+  if (!grid) return;
+  grid.innerHTML = `
+    <div class="spotlight-report-card" style="border-color:rgba(0,113,227,0.45);">
+      <div class="spotlight-card-top">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <span class="spotlight-icon">🌐</span>
+          <div>
+            <h4 class="spotlight-title">sergelitim.uz — To'liq hisobot</h4>
+            <span class="tag tag-blue" style="margin-top:3px;">9 ta sahifa / varaq</span>
+          </div>
+        </div>
+      </div>
+      <p class="spotlight-desc">Barcha sahifalar: Taqvim, Direktor Kubogi (7 o'yin, gollar, tarkiblar), Zakovat (20 jamoa), Faxrlarimiz, Reyting va O'yinlar.</p>
+      <div class="spotlight-actions">
+        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.xlsx" download class="fmt-badge-btn fmt-xlsx" style="text-decoration:none;">⬇ Excel (9 varaq)</a>
+        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.docx" download class="fmt-badge-btn fmt-docx" style="text-decoration:none;">⬇ Word (DOCX)</a>
+      </div>
+    </div>
+
+    <div class="spotlight-report-card">
+      <div class="spotlight-card-top">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <span class="spotlight-icon" style="background:rgba(175,82,222,0.14);">🧠</span>
+          <div>
+            <h4 class="spotlight-title">Zakovat Ligalari FULL</h4>
+            <span class="tag tag-purple" style="margin-top:3px;">${zakCount} ta jamoa (5-7 &amp; 8-10)</span>
+          </div>
+        </div>
+      </div>
+      <p class="spotlight-desc">Katta liga (13 jamoa) va Kichik liga (7 jamoa) to'liq turnir jadvali, ochkolar, turlar va tarkiblar.</p>
+      <div class="spotlight-actions">
+        <button class="btn small" onclick="openReportPreview('ZAK-01')">👁 Ko'rish</button>
+        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('ZAK-01', 'xlsx')">XLSX</button>
+        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('ZAK-01', 'docx')">DOCX</button>
+        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('ZAK-01', 'pdf')">PDF</button>
+      </div>
+    </div>
+
+    <div class="spotlight-report-card">
+      <div class="spotlight-card-top">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <span class="spotlight-icon" style="background:rgba(255,149,0,0.14);">⚽</span>
+          <div>
+            <h4 class="spotlight-title">Sport &amp; Direktor Kubogi</h4>
+            <span class="tag tag-orange" style="margin-top:3px;">Chempionat Full</span>
+          </div>
+        </div>
+      </div>
+      <p class="spotlight-desc">Futbol Direktor Kubogi Noyabr (7 o'yin, 22 gol, 1-o'rin 7-V, MVP: Sarvar S.) va sport musobaqalari.</p>
+      <div class="spotlight-actions">
+        <button class="btn small" onclick="openReportPreview('SPORT-01')">👁 Ko'rish</button>
+        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('SPORT-01', 'xlsx')">XLSX</button>
+        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('SPORT-01', 'docx')">DOCX</button>
+        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('SPORT-01', 'pdf')">PDF</button>
+      </div>
+    </div>
+
+    <div class="spotlight-report-card">
+      <div class="spotlight-card-top">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <span class="spotlight-icon" style="background:rgba(52,199,89,0.14);">📅</span>
+          <div>
+            <h4 class="spotlight-title">Barcha tadbirlar va Davomat</h4>
+            <span class="tag tag-green" style="margin-top:3px;">${evCount} ta tadbir</span>
+          </div>
+        </div>
+      </div>
+      <p class="spotlight-desc">Maktabning barcha tadbirlari (HACKVERSE, MUN, Eco debate, Liderlar kengashi, Zakovat) umumiy reyestri.</p>
+      <div class="spotlight-actions">
+        <button class="btn small" onclick="openReportPreview('EV-01')">👁 Ko'rish</button>
+        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('EV-01', 'xlsx')">XLSX</button>
+        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('EV-01', 'docx')">DOCX</button>
+        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('EV-01', 'pdf')">PDF</button>
+      </div>
+    </div>
+
+    <div class="spotlight-report-card">
+      <div class="spotlight-card-top">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <span class="spotlight-icon">📜</span>
+          <div>
+            <h4 class="spotlight-title">Sertifikatlar reyestri</h4>
+            <span class="tag tag-blue" style="margin-top:3px;">${certCount} ta sertifikat</span>
+          </div>
+        </div>
+      </div>
+      <p class="spotlight-desc">IELTS, SAT, CEFR, Milliy sertifikat, IT va fan olimpiadalari bo'yicha barcha o'quvchilar natijalari.</p>
+      <div class="spotlight-actions">
+        <button class="btn small" onclick="openReportPreview('CERT-01')">👁 Ko'rish</button>
+        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('CERT-01', 'xlsx')">XLSX</button>
+        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('CERT-01', 'docx')">DOCX</button>
+        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('CERT-01', 'pdf')">PDF</button>
+      </div>
+    </div>
+
+    <div class="spotlight-report-card">
+      <div class="spotlight-card-top">
+        <div style="display:flex; gap:10px; align-items:center;">
+          <span class="spotlight-icon" style="background:rgba(52,199,89,0.14);">📊</span>
+          <div>
+            <h4 class="spotlight-title">CHSB va Yakuniy baholar</h4>
+            <span class="tag tag-green" style="margin-top:3px;">${bsbCount} ta baho yozuvi</span>
+          </div>
+        </div>
+      </div>
+      <p class="spotlight-desc">Choraklik summativ baholash (maks 40) va yakuniy ballar (maks 100) bo'yicha sinflar kesimida tahlil.</p>
+      <div class="spotlight-actions">
+        <button class="btn small" onclick="openReportPreview('CHSB-01')">👁 Ko'rish</button>
+        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('CHSB-01', 'xlsx')">XLSX</button>
+        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('CHSB-01', 'docx')">DOCX</button>
+        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('CHSB-01', 'pdf')">PDF</button>
+      </div>
+    </div>
+  `;
+}
+
+async function downloadSelectedEventReport(fmt) {
+  const evId = document.getElementById('catalogEventSelect')?.value;
+  if (!evId) {
+    showToast('⚠️ Iltimos, tadbirni tanlang');
+    return;
+  }
+  const ev = (state.events || []).find(e => String(e.id) === String(evId));
+  showToast(`⏳ Yuklab olinmoqda: ${ev ? ev.title : 'Tadbir'} (${fmt.toUpperCase()})...`);
+  try {
+    const res = await fetch('/api/reports/download', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        format: fmt,
+        scope: 'event',
+        targetId: String(evId),
+        reportTitle: ev ? ev.title : 'Tadbir_hisoboti',
+        incEvents: true,
+        incAttendance: true,
+        incOfficialHeader: true
+      })
+    });
+    if (!res.ok) throw new Error();
+    const blob = await res.blob();
+    const disposition = res.headers.get('Content-Disposition') || '';
+    let filename = `Tadbir_${evId}.${fmt}`;
+    const m = disposition.match(/filename="?([^";]+)"?/);
+    if (m && m[1]) filename = m[1];
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    window.URL.revokeObjectURL(url);
+    showToast(`✅ Yuklab olindi: ${filename}`);
+  } catch (err) {
+    showToast('⚠️ Hisobotni yuklab olishda xatolik');
+  }
+}
+
 function renderReportCatalog() {
+  renderCatalogSpotlight();
   const container = document.getElementById('reportCatalogList');
   if (!container || !state.reportCatalog) return;
 
@@ -2642,7 +2817,7 @@ function renderReportCatalog() {
   // Filter by search query
   if (state.catalogSearch && state.catalogSearch.trim() !== '') {
     const q = state.catalogSearch.toLowerCase().trim();
-    list = list.filter(r => 
+    list = list.filter(r =>
       (r.code && r.code.toLowerCase().includes(q)) ||
       (r.title && r.title.toLowerCase().includes(q)) ||
       (r.description && r.description.toLowerCase().includes(q)) ||
@@ -2650,14 +2825,17 @@ function renderReportCatalog() {
     );
   }
 
+  const badge = document.getElementById('catalogCountBadge');
+  if (badge) badge.textContent = `${list.length} ta hisobot`;
+
   if (list.length === 0) {
-    container.innerHTML = '<div style="text-align:center; padding:40px; color:var(--muted);">Qidiruv bo\'yicha hisobot topilmadi.</div>';
+    container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:40px; color:var(--muted);">Qidiruv bo\'yicha hisobot topilmadi.</div>';
     return;
   }
 
   container.innerHTML = list.map(rep => {
-    const indicatorsHtml = (rep.indicators || []).map(ind => `
-      <span style="font-size:11px; background:rgba(255,255,255,0.05); border:1px solid var(--border); padding:2px 6px; border-radius:4px; color:var(--muted);">
+    const indicatorsHtml = (rep.indicators || []).slice(0, 4).map(ind => `
+      <span style="font-size:11px; background:var(--fill); border:1px solid var(--line); padding:2px 7px; border-radius:6px; color:var(--muted);">
         ${escapeHtml(ind)}
       </span>
     `).join('');
@@ -2667,28 +2845,28 @@ function renderReportCatalog() {
         <div class="catalog-item-main">
           <div class="catalog-item-head">
             <span class="rep-code-tag">${escapeHtml(rep.code)}</span>
-            <h4 class="catalog-item-title">${escapeHtml(rep.title)}</h4>
-            <span class="tag" style="font-size:11px;">${escapeHtml(rep.categoryName || rep.category)}</span>
+            <span class="tag tag-gray" style="font-size:11px;">${escapeHtml(rep.categoryName || rep.category)}</span>
           </div>
-          <p class="catalog-item-desc">${escapeHtml(rep.description)}</p>
+          <h4 class="catalog-item-title">${escapeHtml(rep.title)}</h4>
+          <p class="catalog-item-desc" style="margin-top:6px;">${escapeHtml(rep.description)}</p>
           <div class="catalog-item-meta">
-            <span>Mas'ul: <b>${escapeHtml(rep.responsible)}</b></span>
-            <div style="display:inline-flex; gap:4px; flex-wrap:wrap;">
+            <span>Mas'ul: <b style="color:var(--ink);">${escapeHtml(rep.responsible)}</b></span>
+            <div style="display:flex; gap:5px; flex-wrap:wrap;">
               ${indicatorsHtml}
             </div>
           </div>
         </div>
 
         <div class="catalog-item-actions">
-          <button class="btn small" onclick="openReportPreview('${rep.code}')" style="margin-right:4px;">
-            Ko'rish
+          <button class="btn small" onclick="openReportPreview('${escapeAttr(rep.code)}')">
+            👁 Ko'rish
           </button>
-          <div style="display:flex; gap:4px;">
-            <button class="fmt-badge-btn" title="Excel formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'xlsx')">XLSX</button>
-            <button class="fmt-badge-btn" title="Word formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'docx')">DOCX</button>
-            <button class="fmt-badge-btn" title="PDF formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'pdf')">PDF</button>
-            <button class="fmt-badge-btn" title="CSV formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'csv')">CSV</button>
-            <button class="fmt-badge-btn" title="JSON formatida yuklab olish" onclick="downloadCatalogReport('${rep.code}', 'json')">JSON</button>
+          <div style="display:flex; gap:5px; flex-wrap:wrap;">
+            <button class="fmt-badge-btn fmt-xlsx" title="Excel" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'xlsx')">XLSX</button>
+            <button class="fmt-badge-btn fmt-docx" title="Word" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'docx')">DOCX</button>
+            <button class="fmt-badge-btn fmt-pdf" title="PDF" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'pdf')">PDF</button>
+            <button class="fmt-badge-btn" title="CSV" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'csv')">CSV</button>
+            <button class="fmt-badge-btn" title="JSON" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'json')">JSON</button>
           </div>
         </div>
       </div>
@@ -3541,6 +3719,7 @@ async function loadZakovatTeams() {
     const res = await fetch('/api/zakovat/teams');
     zakovatTeams = await res.json();
     renderZakovatTeamsTable();
+    renderCatalogSpotlight();
   } catch (err) {
     console.error('Zakovat teams load error', err);
   }
