@@ -1129,9 +1129,53 @@ public class ReportExportService {
             rSign.addBreak();
             rSign.setText("Maktab parlamenti mas'uli:                  ___________________ /                 /");
 
+            polishWordDocumentA4Landscape(doc);
             doc.write(out);
             return out.toByteArray();
         }
+    }
+
+    private void polishWordDocumentA4Landscape(XWPFDocument doc) {
+        try {
+            var body = doc.getDocument().getBody();
+            var sectPr = body.isSetSectPr() ? body.getSectPr() : body.addNewSectPr();
+            var pgSz = sectPr.isSetPgSz() ? sectPr.getPgSz() : sectPr.addNewPgSz();
+            pgSz.setW(java.math.BigInteger.valueOf(16838)); // A4 Landscape width
+            pgSz.setH(java.math.BigInteger.valueOf(11906)); // A4 Landscape height
+            pgSz.setOrient(org.openxmlformats.schemas.wordprocessingml.x2006.main.STPageOrientation.LANDSCAPE);
+            var pgMar = sectPr.isSetPgMar() ? sectPr.getPgMar() : sectPr.addNewPgMar();
+            pgMar.setTop(java.math.BigInteger.valueOf(720));
+            pgMar.setBottom(java.math.BigInteger.valueOf(720));
+            pgMar.setLeft(java.math.BigInteger.valueOf(720));
+            pgMar.setRight(java.math.BigInteger.valueOf(720));
+
+            for (XWPFTable table : doc.getTables()) {
+                table.setWidth("100%");
+                table.setCellMargins(90, 120, 90, 120);
+                List<XWPFTableRow> rows = table.getRows();
+                for (int rIdx = 0; rIdx < rows.size(); rIdx++) {
+                    XWPFTableRow row = rows.get(rIdx);
+                    boolean isHeader = (rIdx == 0);
+                    String fillHex = isHeader ? "0F294A" : (rIdx % 2 == 1 ? "FFFFFF" : "F1F5F9");
+                    String textHex = isHeader ? "FFFFFF" : "1E293B";
+                    for (var cell : row.getTableCells()) {
+                        var tcPr = cell.getCTTc().isSetTcPr() ? cell.getCTTc().getTcPr() : cell.getCTTc().addNewTcPr();
+                        var shd = tcPr.isSetShd() ? tcPr.getShd() : tcPr.addNewShd();
+                        shd.setFill(fillHex);
+                        for (XWPFParagraph p : cell.getParagraphs()) {
+                            p.setSpacingBefore(0);
+                            p.setSpacingAfter(0);
+                            for (XWPFRun run : p.getRuns()) {
+                                run.setFontFamily("Calibri");
+                                run.setFontSize(isHeader ? 10 : 9);
+                                run.setBold(isHeader);
+                                run.setColor(textHex);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
     }
 
     private byte[] generateEventWord(ReportRequest req, XWPFDocument doc, ByteArrayOutputStream out) throws IOException {
@@ -1401,6 +1445,7 @@ public class ReportExportService {
             rSign.setText("Maktab parlamenti mas'uli:                  ___________________ /                 /");
         }
 
+        polishWordDocumentA4Landscape(doc);
         doc.write(out);
         return out.toByteArray();
     }
@@ -1414,7 +1459,7 @@ public class ReportExportService {
         }
 
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            com.lowagie.text.Document document = new com.lowagie.text.Document(PageSize.A4, 36, 36, 40, 40);
+            com.lowagie.text.Document document = new com.lowagie.text.Document(PageSize.A4.rotate(), 32, 32, 34, 34);
             PdfWriter.getInstance(document, out);
             document.open();
 
@@ -1678,7 +1723,7 @@ public class ReportExportService {
 
     private byte[] generateEventPdf(ReportRequest req) throws DocumentException, IOException {
         try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            com.lowagie.text.Document document = new com.lowagie.text.Document(PageSize.A4, 36, 36, 40, 40);
+            com.lowagie.text.Document document = new com.lowagie.text.Document(PageSize.A4.rotate(), 32, 32, 34, 34);
             PdfWriter.getInstance(document, out);
             document.open();
 

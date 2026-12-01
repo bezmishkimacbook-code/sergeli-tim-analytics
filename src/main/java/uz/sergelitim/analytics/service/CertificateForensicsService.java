@@ -1,5 +1,6 @@
 package uz.sergelitim.analytics.service;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.apache.commons.text.similarity.LevenshteinDistance;
 import org.apache.pdfbox.Loader;
@@ -9,6 +10,7 @@ import org.apache.pdfbox.text.PDFTextStripper;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import uz.sergelitim.analytics.model.Certificate;
+import uz.sergelitim.analytics.repository.DatabaseService;
 import uz.sergelitim.analytics.util.FuzzyMatcher;
 
 import javax.imageio.IIOImage;
@@ -43,6 +45,7 @@ public class CertificateForensicsService {
     private String uploadDir;
 
     private final QrScannerService qrScannerService;
+    private final DatabaseService db;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final HttpClient httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
@@ -142,8 +145,28 @@ public class CertificateForensicsService {
         EDITOR_SIGNATURES.put("stable diffusion", "Stable Diffusion AI");
     }
 
-    public CertificateForensicsService(QrScannerService qrScannerService) {
+    private static final List<String> CERT_DOCUMENT_KEYWORDS = List.of(
+            "certificate", "sertifikat", "diplom", "diploma", "ielts", "cefr", "sat", "toefl",
+            "duolingo", "multilevel", "uzbmb", "dtm", "british council", "cambridge", "idp",
+            "college board", "coursera", "udemy", "credly", "it park", "olimpiada", "olympiad",
+            "awarded", "berilgan", "daraja", "level", "overall", "band", "score", "ball",
+            "ministry", "vazirlik", "agentlik", "faxriy", "yorliq", "goethe", "topik", "jlpt",
+            "listening", "reading", "writing", "speaking", "candidate", "proficiency",
+            "completed", "successfully", "academy", "university", "institute", "school", "maktab"
+    );
+
+    public CertificateForensicsService(QrScannerService qrScannerService, DatabaseService db) {
         this.qrScannerService = qrScannerService;
+        this.db = db;
+    }
+
+    public boolean looksLikeCertificateDocument(String rawText) {
+        if (rawText == null || rawText.trim().length() < 8) return false;
+        String lower = FuzzyMatcher.toUzbekLatinIfCyrillic(rawText).toLowerCase(Locale.ROOT);
+        for (String kw : CERT_DOCUMENT_KEYWORDS) {
+            if (lower.contains(kw)) return true;
+        }
+        return false;
     }
 
     public File resolveUploadFile(String fileUrl) {
@@ -394,12 +417,20 @@ public class CertificateForensicsService {
         }
 
         // ------------------------------------------------------------------
-        // LAYER 7: Offline OCR (Tesseract) / PDFBox Text Extraction & Claim Cross-Match!
+        // LAYER 7: Offline OCR (Tesseract) / PDFBox Document Gate & Claim Cross-Match!
         // ------------------------------------------------------------------
         String extractedText = isPdf ? extractPdfText(file) : runTesseractOcr(file);
         TextCrossMatch ocrMatch = crossCheckTextAgainstClaim(extractedText, cert);
         if (ocrMatch.ocrRan()) {
-            if (ocrMatch.scoreContradicted()) {
+            boolean isRealCertDoc = looksLikeCertificateDocument(extractedText);
+            if (!isRealCertDoc && !qr.detected()) {
+                // Hard reject non-certificate images (desktop screenshots, selfies, memes!) at 0%!
+                hardScoreCap = 0;
+                checks.add(new ForensicCheck("OCR", "FAIL", "7. Hujjat turi va matni (OCR)",
+                        "BU SERTIFIKAT EMAS! Rasmda sertifikat, diplom, IELTS, CEFR, SAT yoki rasmiy tashkilotga oid hech qanday matn topilmadi!"));
+                redFlagsUz.clear();
+                redFlagsUz.add("Bu sertifikat emas — rasmda hujjat matni ham, QR-kod ham mavjud emas");
+            } else if (ocrMatch.scoreContradicted()) {
                 hardScoreCap = Math.min(hardScoreCap, 15);
                 checks.add(new ForensicCheck("OCR", "FAIL", "7. Hujjat matni tekshiruvi (OCR)",
                         "DARAJA / BALL NOMUVOFIQLIGI! O'quvchi «" + safeStr(cert.getScore()) + "» kiritgan, lekin sertifikatning o'zida «"
@@ -422,7 +453,25 @@ public class CertificateForensicsService {
         } else {
             earnedScore += 5;
             checks.add(new ForensicCheck("OCR", "INFO", "7. Hujjat matni tekshiruvi (OCR)",
-                    "Matn ajratib olinmadi (rasm juda xira yoki OCR vaqtincha band) — F.I.SH. va ballni qo'lda solishtiring"));
+                    "Matn ajratib olinmadi (rasm xira yoki OCR vaqtincha band) — F.I.SH. va ballni qo'lda solishtiring"));
+        }
+
+        // ------------------------------------------------------------------
+        // LAYER 10 (OPTIONAL AI VISION): Gemini 2.5 Flash Visual Forensic Inspection
+        // ------------------------------------------------------------------
+        String geminiKey = resolveGeminiKey();
+        if (allowNetworkCheck && !geminiKey.isBlank() && !isPdf && img != null && file.length() <= 6 * 1024 * 1024) {
+            ForensicCheck aiCheck = runGeminiVisionInspection(file, cert, geminiKey);
+            if (aiCheck != null) {
+                checks.add(aiCheck);
+                if ("FAIL".equals(aiCheck.status())) {
+                    boolean notCert = aiCheck.detail().toUpperCase(Locale.ROOT).contains("SERTIFIKAT EMAS");
+                    hardScoreCap = Math.min(hardScoreCap, notCert ? 0 : 15);
+                    redFlagsUz.add("AI Vision: " + aiCheck.detail());
+                } else if ("PASS".equals(aiCheck.status())) {
+                    earnedScore += 15;
+                }
+            }
         }
 
         // ------------------------------------------------------------------
@@ -1039,6 +1088,75 @@ public class CertificateForensicsService {
 
     private String safeStr(String s) {
         return s != null && !s.isBlank() ? s.trim() : "-";
+    }
+
+    private String resolveGeminiKey() {
+        try {
+            if (db != null) {
+                String k = db.getSetting("gemini_api_key");
+                if (k != null && !k.isBlank()) return k.trim();
+            }
+        } catch (Exception ignored) {}
+        String env = System.getenv("GEMINI_API_KEY");
+        return env != null ? env.trim() : "";
+    }
+
+    private ForensicCheck runGeminiVisionInspection(File file, Certificate cert, String apiKey) {
+        try {
+            byte[] imgBytes = Files.readAllBytes(file.toPath());
+            String b64 = Base64.getEncoder().encodeToString(imgBytes);
+            String lowerName = file.getName().toLowerCase(Locale.ROOT);
+            String mime = lowerName.endsWith(".png") ? "image/png" : (lowerName.endsWith(".webp") ? "image/webp" : "image/jpeg");
+
+            String prompt = "You are a strict forensic document authenticity examiner. Inspect this uploaded image.\n"
+                    + "Student claimed: Name='" + safeStr(cert.getStudentName()) + "', Category='" + safeStr(cert.getCategory())
+                    + "', Title='" + safeStr(cert.getTitle()) + "', Score='" + safeStr(cert.getScore()) + "'.\n"
+                    + "Check ruthlessly:\n"
+                    + "1. Is this actually a real academic/exam certificate (not a random screenshot, meme, or blank page)?\n"
+                    + "2. Are there ANY visual signs of forgery, Photoshop/Canva editing, font mismatch, whiteout brush smudge, crooked text, altered score/level, fake seal/signature, or blurred/missing QR?\n"
+                    + "3. Does the printed name and score/level match the student's claim?\n"
+                    + "Reply ONLY with valid minified JSON (no markdown fences): "
+                    + "{\"isCertificate\":true/false,\"tamperingDetected\":true/false,\"nameMatches\":true/false,\"scoreMatches\":true/false,\"reasonUz\":\"short clear Uzbek explanation\"}";
+
+            Map<String, Object> payload = Map.of(
+                    "contents", List.of(Map.of("parts", List.of(
+                            Map.of("text", prompt),
+                            Map.of("inline_data", Map.of("mime_type", mime, "data", b64))
+                    ))),
+                    "generationConfig", Map.of("temperature", 0.1, "responseMimeType", "application/json")
+            );
+            String jsonBody = objectMapper.writeValueAsString(payload);
+            URI uri = URI.create("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + apiKey);
+            HttpRequest req = HttpRequest.newBuilder(uri)
+                    .timeout(Duration.ofSeconds(12))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(jsonBody))
+                    .build();
+            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() != 200) return null;
+
+            JsonNode root = objectMapper.readTree(resp.body());
+            String text = root.path("candidates").path(0).path("content").path("parts").path(0).path("text").asText("");
+            text = text.replaceAll("(?s)^```json\\s*", "").replaceAll("(?s)```\\s*$", "").trim();
+            if (text.isEmpty()) return null;
+
+            JsonNode res = objectMapper.readTree(text);
+            boolean isCert = res.path("isCertificate").asBoolean(true);
+            boolean tampered = res.path("tamperingDetected").asBoolean(false);
+            boolean nameOk = res.path("nameMatches").asBoolean(true);
+            boolean scoreOk = res.path("scoreMatches").asBoolean(true);
+            String reasonUz = res.path("reasonUz").asText("Vizual tekshiruv yakunlandi");
+
+            if (!isCert) {
+                return new ForensicCheck("AI_VISION", "FAIL", "10. AI Vision (Gemini) tahlili", "BU SERTIFIKAT EMAS: " + reasonUz);
+            }
+            if (tampered || !scoreOk || !nameOk) {
+                return new ForensicCheck("AI_VISION", "FAIL", "10. AI Vision (Gemini) tahlili", reasonUz);
+            }
+            return new ForensicCheck("AI_VISION", "PASS", "10. AI Vision (Gemini) tahlili", "AI vizual tasdiqladi: " + reasonUz);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     private boolean isPublicSafeHost(String host) {

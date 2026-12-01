@@ -10,11 +10,13 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import uz.sergelitim.analytics.model.Certificate;
+import uz.sergelitim.analytics.model.ReportRequest;
 import uz.sergelitim.analytics.model.SchoolClass;
 import uz.sergelitim.analytics.model.Student;
 import uz.sergelitim.analytics.service.CertificateForensicsService;
 import uz.sergelitim.analytics.service.CertificateService;
 import uz.sergelitim.analytics.service.ClassService;
+import uz.sergelitim.analytics.service.ReportExportService;
 import uz.sergelitim.analytics.service.StudentService;
 
 import javax.imageio.ImageIO;
@@ -46,6 +48,7 @@ class CertificateForensicsTest {
     @Autowired CertificateService certificateService;
     @Autowired ClassService classService;
     @Autowired StudentService studentService;
+    @Autowired ReportExportService reportExportService;
 
     private File createTexturedCertImage(String filename, String qrText, String editorTag, boolean addWhiteoutSmudge) throws Exception {
         // Realistic off-white paper with subtle natural camera/scan grain (like real CEFR certificate)
@@ -229,5 +232,47 @@ class CertificateForensicsTest {
         assertThat(png.length).isGreaterThan(1000);
         assertThat(png[0]).isEqualTo((byte) 0x89);
         assertThat(png[1]).isEqualTo((byte) 0x50);
+    }
+
+    @Test
+    void rejectsNonCertificateDesktopScreenshotTextAndAcceptsRealCertificates() {
+        assertThat(forensicsService.looksLikeCertificateDocument(
+                "Ожидайте, выполняется настройка параметров Chrome Settings Window Tabs 14:22"))
+                .isFalse();
+        assertThat(forensicsService.looksLikeCertificateDocument(
+                "Instagram Stories Messages Follow Like Comment Share"))
+                .isFalse();
+        assertThat(forensicsService.looksLikeCertificateDocument(
+                "O'ZBEKISTON RESPUBLIKASI SERTIFIKAT CERTIFICATE CEFR B2"))
+                .isTrue();
+        assertThat(forensicsService.looksLikeCertificateDocument(
+                "IELTS Academic Test Report Form Overall Band Score 7.5"))
+                .isTrue();
+        assertThat(forensicsService.looksLikeCertificateDocument(
+                "DIPLOM 1-O'RIN MATEMATIKA OLIMPIADA"))
+                .isTrue();
+    }
+
+    @Test
+    void generatesCleanA4LandscapeWordAndPdfReports() throws Exception {
+        ReportRequest req = new ReportRequest();
+        req.setScope("catalog");
+        req.setTargetId("ZAK-00");
+        req.setReportTitle("Zakovat Ligalari");
+        req.setIncEvents(true);
+        req.setIncOfficialHeader(true);
+
+        byte[] docx = reportExportService.generateWord(req);
+        assertThat(docx).isNotNull();
+        assertThat(docx.length).isGreaterThan(2000);
+        // ZIP / DOCX magic bytes 'PK'
+        assertThat(docx[0]).isEqualTo((byte) 'P');
+        assertThat(docx[1]).isEqualTo((byte) 'K');
+
+        byte[] pdf = reportExportService.generatePdf(req);
+        assertThat(pdf).isNotNull();
+        assertThat(pdf.length).isGreaterThan(1000);
+        // PDF magic bytes '%PDF'
+        assertThat(new String(pdf, 0, 4, StandardCharsets.US_ASCII)).isEqualTo("%PDF");
     }
 }

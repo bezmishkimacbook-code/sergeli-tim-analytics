@@ -321,6 +321,7 @@ function switchTab(tabId) {
   }
   if (tabId === 'admin') {
     loadAdminUsers();
+    loadAdminAiStatus();
   }
 }
 
@@ -1213,11 +1214,14 @@ function getTrustBadgeHtml(c) {
   if (score < 0) {
     return '<span class="trust-pill unscanned">🔬 Tekshirilmagan</span>';
   }
+  if (score === 0) {
+    return '<span class="trust-pill danger">🚫 SERTIFIKAT EMAS · 0%</span>';
+  }
   if (score >= 75) {
     return `<span class="trust-pill safe">🛡️ Ishonchli · ${score}%</span>`;
   }
   if (score >= 45) {
-    return `<span class="trust-pill warn">⚠️ Shubhali · ${score}%</span>`;
+    return `<span class="trust-pill warn">⚠️ Qo'lda tekshiring · ${score}%</span>`;
   }
   return `<span class="trust-pill danger">🚨 Soxta xavfi · ${score}%</span>`;
 }
@@ -1235,24 +1239,41 @@ function renderForensicPanelHtml(c, isPdf) {
     } catch (e) {}
   }
 
-  const checksHtml = checks.length > 0
-    ? `<div class="forensic-checks-grid">
-         ${checks.map(ch => {
-           const st = (ch.status || 'INFO').toUpperCase();
-           const icon = st === 'PASS' ? '✅' : (st === 'FAIL' ? '❌' : (st === 'WARN' ? '⚠️' : 'ℹ️'));
-           const stCls = st === 'PASS' ? 'st-pass' : (st === 'FAIL' ? 'st-fail' : (st === 'WARN' ? 'st-warn' : ''));
-           return `
-             <div class="forensic-check-item ${stCls}">
-               <span style="flex-shrink:0;">${icon}</span>
-               <div style="min-width:0;">
-                 <span class="forensic-check-title">${escapeHtml(ch.title || ch.layer || '')}</span>
-                 <span class="forensic-check-detail">${escapeHtml(ch.detail || '')}</span>
+  const failCount = checks.filter(ch => (ch.status || '').toUpperCase() === 'FAIL').length;
+  const warnCount = checks.filter(ch => (ch.status || '').toUpperCase() === 'WARN').length;
+
+  let summaryBoxHtml = '';
+  if (score < 0) {
+    summaryBoxHtml = `<div class="forensic-verdict-summary">Tekshirilmagan — <b>«🔬 Zero-Trust tekshirish»</b> tugmasini bosing.</div>`;
+  } else if (score < 45) {
+    summaryBoxHtml = `<div class="forensic-verdict-summary danger"><b>Aniqlangan muammolar:</b> ${escapeHtml(c.forensicSummary || 'Qalbakilashtirish belgilari topildi.')}</div>`;
+  } else if (score < 75) {
+    summaryBoxHtml = `<div class="forensic-verdict-summary"><b>Diqqat:</b> ${escapeHtml(c.forensicSummary || 'Rasmiy QR-kod orqali qo\'lda tekshiring.')}</div>`;
+  } else {
+    summaryBoxHtml = `<div class="forensic-verdict-summary safe"><b>Xulosa:</b> ${escapeHtml(c.forensicSummary || 'Tekshiruv muvaffaqiyatli o\'tdi.')}</div>`;
+  }
+
+  const detailsAccordionHtml = checks.length > 0
+    ? `<details class="forensic-acc">
+         <summary>Batafsil texnik hisobot (${checks.length} bosqich${failCount ? ` · ${failCount} xato` : ''}${warnCount ? ` · ${warnCount} ogohlantirish` : ''})</summary>
+         <div class="forensic-checks-grid">
+           ${checks.map(ch => {
+             const st = (ch.status || 'INFO').toUpperCase();
+             const icon = st === 'PASS' ? '✅' : (st === 'FAIL' ? '❌' : (st === 'WARN' ? '⚠️' : 'ℹ️'));
+             const stCls = st === 'PASS' ? 'st-pass' : (st === 'FAIL' ? 'st-fail' : (st === 'WARN' ? 'st-warn' : ''));
+             return `
+               <div class="forensic-check-item ${stCls}">
+                 <span style="flex-shrink:0;">${icon}</span>
+                 <div style="min-width:0;">
+                   <span class="forensic-check-title">${escapeHtml(ch.title || ch.layer || '')}</span>
+                   <span class="forensic-check-detail">${escapeHtml(ch.detail || '')}</span>
+                 </div>
                </div>
-             </div>
-           `;
-         }).join('')}
-       </div>`
-    : `<div style="font-size:12.5px; color:var(--muted);">7 bosqichli tekshiruv hali ishga tushirilmagan — <b>«🔬 Chuqur tekshirish»</b> tugmasini bosing (SHA-256, dHash, Metadata/Photoshop, ELA piksel tahlili, QR domen, jonli baza tekshiruvi).</div>`;
+             `;
+           }).join('')}
+         </div>
+       </details>`
+    : '';
 
   return `
     <div class="forensic-panel ${panelCls}">
@@ -1268,7 +1289,8 @@ function renderForensicPanelHtml(c, isPdf) {
           ${score >= 0 && score < 75 && c.forensicSummary ? `<button type="button" class="btn small" onclick="applyForensicSummaryToIzoh(${c.id})" title="Tekshiruv xulosasini rad etish izohiga ko'chirish">⚡ Xulosani izohga</button>` : ''}
         </div>
       </div>
-      ${checksHtml}
+      ${summaryBoxHtml}
+      ${detailsAccordionHtml}
     </div>
   `;
 }
@@ -3271,252 +3293,367 @@ function openMinistryReports(category) {
   setCatalogFilter(category);
 }
 
-// ================= STRATEGIC REPORTS CATALOG (REDESIGNED V1.2.1) =================
-function renderCatalogSpotlight() {
-  const grid = document.getElementById('reportsSpotlightGrid');
-  const evSel = document.getElementById('catalogEventSelect');
-  const evCount = (state.events || []).length;
-  const zakCount = (zakovatTeams || []).length || 20;
-  const certCount = (state.certificates || []).length;
-  const bsbCount = (state.bsbList || []).length;
+// Removed legacy 21-card spotlight catalog in favor of 1-screen Live Report Studio (v2.3.0)
 
-  if (evSel) {
-    const prev = evSel.value;
-    evSel.innerHTML = (state.events || []).length === 0
-      ? '<option value="">Tadbirlar mavjud emas</option>'
-      : state.events.map(e => `<option value="${e.id}">${escapeHtml(e.eventDate || '')} — ${escapeHtml(e.title)} (${escapeHtml(e.category || '')})</option>`).join('');
-    if (prev && state.events.some(e => String(e.id) === prev)) evSel.value = prev;
-  }
+// ================= CLEAN 1-SCREEN LIVE REPORT STUDIO =================
+let reportStudioState = {
+  tab: 'zakovat',
+  zakovatLeague: 'ALL',
+  eventId: '',
+  classFilter: ''
+};
 
-  if (!grid) return;
-  grid.innerHTML = `
-    <div class="spotlight-report-card" style="border-color:rgba(0,113,227,0.45);">
-      <div class="spotlight-card-top">
-        <div style="display:flex; gap:10px; align-items:center;">
-          <span class="spotlight-icon">🌐</span>
-          <div>
-            <h4 class="spotlight-title">sergelitim.uz — To'liq hisobot</h4>
-            <span class="tag tag-blue" style="margin-top:3px;">9 ta sahifa / varaq</span>
-          </div>
-        </div>
-      </div>
-      <p class="spotlight-desc">Barcha sahifalar: Taqvim, Direktor Kubogi (7 o'yin, gollar, tarkiblar), Zakovat (20 jamoa), Faxrlarimiz, Reyting va O'yinlar.</p>
-      <div class="spotlight-actions">
-        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.xlsx" download class="fmt-badge-btn fmt-xlsx" style="text-decoration:none;">⬇ Excel (9 varaq)</a>
-        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.docx" download class="fmt-badge-btn fmt-docx" style="text-decoration:none;">⬇ Word (A4)</a>
-        <a href="/uploads/Sergeli_TIM_Full_Site_Report_2026.pdf" download class="fmt-badge-btn fmt-pdf" style="text-decoration:none;">⬇ PDF (A4)</a>
-      </div>
-    </div>
-
-    <div class="spotlight-report-card">
-      <div class="spotlight-card-top">
-        <div style="display:flex; gap:10px; align-items:center;">
-          <span class="spotlight-icon" style="background:rgba(175,82,222,0.14);">🧠</span>
-          <div>
-            <h4 class="spotlight-title">Zakovat Ligalari FULL</h4>
-            <span class="tag tag-purple" style="margin-top:3px;">${zakCount} ta jamoa (5-7 &amp; 8-10)</span>
-          </div>
-        </div>
-      </div>
-      <p class="spotlight-desc">Katta liga (13 jamoa) va Kichik liga (7 jamoa) to'liq turnir jadvali, ochkolar, turlar va tarkiblar.</p>
-      <div class="spotlight-actions">
-        <button class="btn small" onclick="openReportPreview('ZAK-00')">👁 Ko'rish</button>
-        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('ZAK-00', 'xlsx')">XLSX</button>
-        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('ZAK-00', 'docx')">DOCX</button>
-        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('ZAK-00', 'pdf')">PDF</button>
-      </div>
-    </div>
-
-    <div class="spotlight-report-card">
-      <div class="spotlight-card-top">
-        <div style="display:flex; gap:10px; align-items:center;">
-          <span class="spotlight-icon" style="background:rgba(255,149,0,0.14);">⚽</span>
-          <div>
-            <h4 class="spotlight-title">Sport &amp; Direktor Kubogi</h4>
-            <span class="tag tag-orange" style="margin-top:3px;">Chempionat Full</span>
-          </div>
-        </div>
-      </div>
-      <p class="spotlight-desc">Futbol Direktor Kubogi Noyabr (7 o'yin, 22 gol, 1-o'rin 7-V, MVP: Sarvar S.) va sport musobaqalari.</p>
-      <div class="spotlight-actions">
-        <button class="btn small" onclick="openReportPreview('SPORT-01')">👁 Ko'rish</button>
-        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('SPORT-01', 'xlsx')">XLSX</button>
-        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('SPORT-01', 'docx')">DOCX</button>
-        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('SPORT-01', 'pdf')">PDF</button>
-      </div>
-    </div>
-
-    <div class="spotlight-report-card">
-      <div class="spotlight-card-top">
-        <div style="display:flex; gap:10px; align-items:center;">
-          <span class="spotlight-icon" style="background:rgba(52,199,89,0.14);">📅</span>
-          <div>
-            <h4 class="spotlight-title">Barcha tadbirlar va Davomat</h4>
-            <span class="tag tag-green" style="margin-top:3px;">${evCount} ta tadbir</span>
-          </div>
-        </div>
-      </div>
-      <p class="spotlight-desc">Maktabning barcha tadbirlari (HACKVERSE, MUN, Eco debate, Liderlar kengashi, Zakovat) umumiy reyestri.</p>
-      <div class="spotlight-actions">
-        <button class="btn small" onclick="openReportPreview('EV-01')">👁 Ko'rish</button>
-        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('EV-01', 'xlsx')">XLSX</button>
-        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('EV-01', 'docx')">DOCX</button>
-        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('EV-01', 'pdf')">PDF</button>
-      </div>
-    </div>
-
-    <div class="spotlight-report-card">
-      <div class="spotlight-card-top">
-        <div style="display:flex; gap:10px; align-items:center;">
-          <span class="spotlight-icon">📜</span>
-          <div>
-            <h4 class="spotlight-title">Sertifikatlar reyestri</h4>
-            <span class="tag tag-blue" style="margin-top:3px;">${certCount} ta sertifikat</span>
-          </div>
-        </div>
-      </div>
-      <p class="spotlight-desc">IELTS, SAT, CEFR, Milliy sertifikat, IT va fan olimpiadalari bo'yicha barcha o'quvchilar natijalari.</p>
-      <div class="spotlight-actions">
-        <button class="btn small" onclick="openReportPreview('CERT-01')">👁 Ko'rish</button>
-        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('CERT-01', 'xlsx')">XLSX</button>
-        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('CERT-01', 'docx')">DOCX</button>
-        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('CERT-01', 'pdf')">PDF</button>
-      </div>
-    </div>
-
-    <div class="spotlight-report-card">
-      <div class="spotlight-card-top">
-        <div style="display:flex; gap:10px; align-items:center;">
-          <span class="spotlight-icon" style="background:rgba(52,199,89,0.14);">📊</span>
-          <div>
-            <h4 class="spotlight-title">CHSB va Yakuniy baholar</h4>
-            <span class="tag tag-green" style="margin-top:3px;">${bsbCount} ta baho yozuvi</span>
-          </div>
-        </div>
-      </div>
-      <p class="spotlight-desc">Choraklik summativ baholash (maks 40) va yakuniy ballar (maks 100) bo'yicha sinflar kesimida tahlil.</p>
-      <div class="spotlight-actions">
-        <button class="btn small" onclick="openReportPreview('CHSB-01')">👁 Ko'rish</button>
-        <button class="fmt-badge-btn fmt-xlsx" onclick="downloadCatalogReport('CHSB-01', 'xlsx')">XLSX</button>
-        <button class="fmt-badge-btn fmt-docx" onclick="downloadCatalogReport('CHSB-01', 'docx')">DOCX</button>
-        <button class="fmt-badge-btn fmt-pdf" onclick="downloadCatalogReport('CHSB-01', 'pdf')">PDF</button>
-      </div>
-    </div>
-  `;
+function selectReportStudioTab(tab) {
+  reportStudioState.tab = tab;
+  const searchEl = document.getElementById('rsSearchInput');
+  if (searchEl) searchEl.value = '';
+  document.querySelectorAll('#reportStudioTabs .rs-tab').forEach(b => {
+    b.classList.toggle('active', b.dataset.rtype === tab);
+  });
+  renderReportStudioSubFilters();
+  renderReportStudio();
 }
 
-async function downloadSelectedEventReport(fmt) {
-  const evId = document.getElementById('catalogEventSelect')?.value;
-  if (!evId) {
-    showToast('⚠️ Iltimos, tadbirni tanlang');
+function renderReportCatalog() {
+  renderReportStudioSubFilters();
+  renderReportStudio();
+}
+
+function renderReportStudioSubFilters() {
+  const box = document.getElementById('rsSubFilters');
+  if (!box) return;
+  const tab = reportStudioState.tab;
+
+  if (tab === 'zakovat') {
+    box.innerHTML = `
+      <select class="filter-select" onchange="reportStudioState.zakovatLeague=this.value; renderReportStudio();">
+        <option value="ALL" ${reportStudioState.zakovatLeague === 'ALL' ? 'selected' : ''}>Barcha ligalar (Katta + Kichik)</option>
+        <option value="KATTA" ${reportStudioState.zakovatLeague === 'KATTA' ? 'selected' : ''}>Katta liga (8–11 sinflar)</option>
+        <option value="KICHIK" ${reportStudioState.zakovatLeague === 'KICHIK' ? 'selected' : ''}>Kichik liga (5–7 sinflar)</option>
+      </select>
+    `;
+  } else if (tab === 'events') {
+    const evOpts = (state.events || []).map(ev =>
+      `<option value="${ev.id}" ${String(reportStudioState.eventId) === String(ev.id) ? 'selected' : ''}>${escapeHtml(ev.eventDate || '')} — ${escapeHtml(ev.title || '')}</option>`
+    ).join('');
+    box.innerHTML = `
+      <select class="filter-select" style="max-width:340px;" onchange="reportStudioState.eventId=this.value; renderReportStudio();">
+        <option value="">Barcha tadbirlar (${(state.events || []).length} ta)</option>
+        ${evOpts}
+      </select>
+    `;
+  } else if (tab === 'certs' || tab === 'chsb') {
+    const clsOpts = (state.classes || []).map(c =>
+      `<option value="${escapeAttr(c.code)}" ${reportStudioState.classFilter === c.code ? 'selected' : ''}>${escapeHtml(c.code)} (${escapeHtml(c.legacyCode)})</option>`
+    ).join('');
+    box.innerHTML = `
+      <select class="filter-select" onchange="reportStudioState.classFilter=this.value; renderReportStudio();">
+        <option value="">Barcha sinflar</option>
+        ${clsOpts}
+      </select>
+    `;
+  } else {
+    box.innerHTML = `<span style="font-size:13px; color:var(--muted); font-weight:600;">Tayyor rasmiy hisobot jadvali</span>`;
+  }
+}
+
+function getLiveStudioReportModel() {
+  const tab = reportStudioState.tab;
+  const q = (document.getElementById('rsSearchInput')?.value || '').toLowerCase().trim();
+  const matchQ = (arr) => !q || arr.join(' ').toLowerCase().includes(q);
+
+  if (tab === 'zakovat') {
+    const teams = (state.zakovatTeams || []).filter(t => {
+      const cls = (t.classCode || '').trim();
+      const name = (t.teamName || '').toLowerCase();
+      const isKichik = name.includes('kichik') || cls.startsWith('5-') || cls.startsWith('6-') || cls.startsWith('7-');
+      if (reportStudioState.zakovatLeague === 'KICHIK') return isKichik;
+      if (reportStudioState.zakovatLeague === 'KATTA') return !isKichik;
+      return true;
+    });
+    const rows = teams.map((t, i) => [
+      String(t.rankPosition || (i + 1)),
+      t.teamName || '-',
+      t.classCode || '-',
+      t.captainName || '-',
+      String(t.roundsPlayed || 0),
+      String(t.score || 0)
+    ]).filter(matchQ);
+    const title = reportStudioState.zakovatLeague === 'KICHIK'
+      ? 'Zakovat Kichik Ligasi (5–7 sinflar)'
+      : (reportStudioState.zakovatLeague === 'KATTA' ? 'Zakovat Katta Ligasi (8–11 sinflar)' : 'Zakovat Ligalari — Umumiy Jadval');
+    const code = reportStudioState.zakovatLeague === 'KICHIK' ? 'ZAK-01' : (reportStudioState.zakovatLeague === 'KATTA' ? 'ZAK-02' : 'ZAK-00');
+    return {
+      title, code,
+      kpis: [
+        { label: 'Jamoalar', value: `${rows.length} ta` },
+        { label: 'Peshqadam', value: rows[0] ? `${rows[0][1]} (${rows[0][5]} ball)` : '-' }
+      ],
+      headers: ["O'rin", 'Jamoa nomi', 'Sinf', 'Sardor / Tarkib', 'Turlar', 'Ochko'],
+      rows
+    };
+  }
+
+  if (tab === 'events') {
+    let evs = state.events || [];
+    if (reportStudioState.eventId) {
+      evs = evs.filter(e => String(e.id) === String(reportStudioState.eventId));
+    }
+    const rows = evs.map((e, i) => [
+      String(i + 1),
+      e.eventDate || '-',
+      e.title || '-',
+      e.category || '-',
+      e.location || '-',
+      e.hasWinners && e.winnerFirst ? `1: ${e.winnerFirst}${e.winnerSecond ? ' | 2: ' + e.winnerSecond : ''}` : '-',
+      e.status || '-'
+    ]).filter(matchQ);
+    return {
+      title: reportStudioState.eventId && evs[0] ? `Tadbir hisoboti: ${evs[0].title}` : "Maktab tadbirlari to'liq reyestri",
+      code: 'EV-01',
+      eventId: reportStudioState.eventId || null,
+      kpis: [
+        { label: 'Tadbirlar', value: `${rows.length} ta` },
+        { label: "O'tkazilgan", value: `${evs.filter(e => e.status === 'OTKAZILGAN').length} ta` }
+      ],
+      headers: ['№', 'Sana', 'Tadbir nomi', "Yo'nalish", 'Joy', "G'oliblar", 'Holat'],
+      rows
+    };
+  }
+
+  if (tab === 'sport') {
+    const sportEvs = (state.events || []).filter(e =>
+      (e.category || '').toLowerCase().includes('sport') ||
+      (e.title || '').toLowerCase().match(/futbol|kubok|shaxmat|voleybol|sport/)
+    );
+    const rows = sportEvs.map((e, i) => [
+      String(i + 1),
+      e.eventDate || '-',
+      e.title || '-',
+      e.location || '-',
+      e.winnerFirst || '-',
+      e.winnerSecond || '-',
+      e.winnerThird || '-',
+      e.status || '-'
+    ]).filter(matchQ);
+    return {
+      title: 'Sport musobaqalari va Chempionatlar hisoboti',
+      code: 'SPORT-01',
+      kpis: [
+        { label: 'Musobaqalar', value: `${rows.length} ta` },
+        { label: 'Chempion', value: rows[0] && rows[0][4] !== '-' ? rows[0][4] : '-' }
+      ],
+      headers: ['№', 'Sana', 'Turnir / Musobaqa', 'Joy', "1-o'rin", "2-o'rin", "3-o'rin", 'Holat'],
+      rows
+    };
+  }
+
+  if (tab === 'certs') {
+    const certs = (state.certificates || []).filter(c => {
+      if (getCertStatus(c) !== 'TASDIQLANGAN') return false;
+      if (reportStudioState.classFilter && c.classCode !== reportStudioState.classFilter) return false;
+      return true;
+    });
+    const rows = certs.map((c, i) => [
+      String(i + 1),
+      c.studentName || '-',
+      c.classCode || '-',
+      c.category || '-',
+      c.title || '-',
+      c.score || '-',
+      c.issuer || '-',
+      c.issueDate || '-'
+    ]).filter(matchQ);
+    return {
+      title: "Tasdiqlangan sertifikatlar reyestri",
+      code: 'CERT-01',
+      kpis: [
+        { label: 'Tasdiqlangan sertifikatlar', value: `${rows.length} ta` },
+        { label: 'IELTS / CEFR / SAT', value: `${certs.filter(c => ['IELTS', 'CEFR', 'SAT'].includes((c.category || '').toUpperCase())).length} ta` }
+      ],
+      headers: ['№', "O'quvchi", 'Sinf', "Yo'nalish", 'Sertifikat', 'Ball', 'Tashkilot', 'Sana'],
+      rows
+    };
+  }
+
+  if (tab === 'chsb') {
+    const bsbs = (state.bsbList || []).filter(b =>
+      !reportStudioState.classFilter || b.classCode === reportStudioState.classFilter
+    );
+    const rows = bsbs.map((b, i) => [
+      String(i + 1),
+      b.studentName || '-',
+      b.classCode || '-',
+      b.subject || '-',
+      `${b.quarter}-chorak`,
+      `${b.chsbScore} / 40`,
+      `${b.finalScore || b.totalScore} / 100`
+    ]).filter(matchQ);
+    const avgFin = bsbs.length ? (bsbs.reduce((s, b) => s + Number(b.finalScore || b.totalScore || 0), 0) / bsbs.length).toFixed(1) : '0.0';
+    return {
+      title: 'CHSB va Yakuniy baholar hisoboti',
+      code: 'CHSB-01',
+      kpis: [
+        { label: 'Baholar soni', value: `${rows.length} ta` },
+        { label: "O'rtacha yakuniy", value: `${avgFin} / 100` }
+      ],
+      headers: ['№', "O'quvchi", 'Sinf', 'Fan', 'Chorak', 'CHSB (40)', 'Yakuniy (100)'],
+      rows
+    };
+  }
+
+  if (tab === 'cabinet') {
+    const cab = state.cabinet || [];
+    const rows = cab.map((u, i) => [
+      String(i + 1),
+      u.ministryTitle || u.roleDisplayName || '-',
+      u.fullName || '-',
+      u.classCode || 'Maktab',
+      u.phone || '-',
+      u.telegramContact || '-',
+      u.active ? 'Faol' : 'Nofaol'
+    ]).filter(matchQ);
+    return {
+      title: 'Maktab Parlamenti va Vazirlar Mahkamasi hisoboti',
+      code: 'CAB-01',
+      kpis: [
+        { label: "A'zolar soni", value: `${rows.length} nafar` }
+      ],
+      headers: ['№', 'Vazirlik / Lavozim', 'F.I.SH.', 'Sinf', 'Telefon', 'Telegram', 'Holat'],
+      rows
+    };
+  }
+
+  // fullsite summary
+  const rows = [
+    ['1', 'Sinflar soni', `${(state.classes || []).length} ta sinf (5–11 sinflar)`],
+    ['2', "O'quvchilar bazasi", `${(state.students || []).length} nafar`],
+    ['3', 'Tasdiqlangan sertifikatlar', `${(state.certificates || []).filter(c => getCertStatus(c) === 'TASDIQLANGAN').length} ta`],
+    ['4', 'Tadbirlar (sergelitim.uz)', `${(state.events || []).length} ta tadbir`],
+    ['5', 'Zakovat jamoalari (FULL)', `${(state.zakovatTeams || []).length} ta jamoa (Katta + Kichik liga)`],
+    ['6', 'Maktab Parlamenti va Vazirlar', `${(state.cabinet || []).length} nafar`]
+  ].filter(matchQ);
+  return {
+    title: "Sergeli TIM (sergelitim.uz) — Barcha sahifalar bo'yicha to'liq hisobot",
+    code: 'FULLSITE',
+    kpis: [
+      { label: 'Tadbirlar', value: `${(state.events || []).length} ta` },
+      { label: 'Zakovat jamoalari', value: `${(state.zakovatTeams || []).length} ta` },
+      { label: 'Sinflar', value: `${(state.classes || []).length} ta` }
+    ],
+    headers: ['№', "Bo'lim", "Joriy ko'rsatkich"],
+    rows
+  };
+}
+
+function renderReportStudio() {
+  const thead = document.getElementById('rsTableHead');
+  const tbody = document.getElementById('rsTableBody');
+  const kpiStrip = document.getElementById('rsKpiStrip');
+  if (!thead || !tbody) return;
+
+  const model = getLiveStudioReportModel();
+  if (kpiStrip) {
+    kpiStrip.innerHTML = model.kpis.map(k =>
+      `<div class="rs-kpi-pill"><span>${escapeHtml(k.label)}:</span> <b>${escapeHtml(k.value)}</b></div>`
+    ).join('');
+  }
+  thead.innerHTML = `<tr>${model.headers.map(h => `<th>${escapeHtml(h)}</th>`).join('')}</tr>`;
+  if (model.rows.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="${model.headers.length}" style="text-align:center; padding:32px; color:var(--muted);">Ushbu bo'lim bo'yicha ma'lumot topilmadi.</td></tr>`;
+  } else {
+    tbody.innerHTML = model.rows.map(r =>
+      `<tr>${r.map((cell, idx) => `<td${idx === 0 ? ' class="mono-num" style="font-weight:700;"' : ''}>${escapeHtml(cell)}</td>`).join('')}</tr>`
+    ).join('');
+  }
+}
+
+function printLiveReportStudio() {
+  const model = getLiveStudioReportModel();
+  const win = window.open('', '_blank', 'width=1100,height=780');
+  if (!win) {
+    showToast("⚠️ Brauzer yangi oynani blokladi — ruxsat bering yoki PDF tugmasini bosing.");
     return;
   }
+  const nowStr = new Date().toLocaleString('uz-UZ');
+  const kpiLine = model.kpis.map(k => `<span class="kp"><b>${escapeHtml(k.label)}:</b> ${escapeHtml(k.value)}</span>`).join('');
+  const ths = model.headers.map(h => `<th>${escapeHtml(h)}</th>`).join('');
+  const trs = model.rows.map(r => `<tr>${r.map(c => `<td>${escapeHtml(c)}</td>`).join('')}</tr>`).join('');
+  win.document.write(`<!DOCTYPE html><html lang="uz"><head><meta charset="UTF-8"><title>${escapeHtml(model.title)}</title>
+  <style>
+    @page { size: A4 landscape; margin: 14mm; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; background: #fff; margin: 0; padding: 18px; }
+    .hdr { text-align: center; border-bottom: 2px solid #0f294a; padding-bottom: 10px; margin-bottom: 14px; }
+    .hdr .org { font-size: 11px; font-weight: 700; color: #475569; letter-spacing: 0.4px; }
+    .hdr h1 { font-size: 18px; margin: 6px 0 4px; color: #0f294a; }
+    .hdr .dt { font-size: 11px; color: #64748b; }
+    .kpis { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+    .kp { font-size: 12px; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 5px 11px; border-radius: 6px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { background: #0f294a; color: #fff; text-align: left; padding: 8px 10px; border: 1px solid #0f294a; }
+    td { padding: 7px 10px; border: 1px solid #cbd5e1; color: #1e293b; }
+    tr:nth-child(even) td { background: #f8fafc; }
+    .sign { margin-top: 24px; display: flex; justify-content: space-between; font-size: 12px; color: #334155; }
+  </style></head><body>
+    <div class="hdr">
+      <div class="org">SERGELI TUMAN IXTISOSLASHTIRILGAN MAKTABI (SERGELI TIM)</div>
+      <h1>${escapeHtml(model.title)}</h1>
+      <div class="dt">Shakllantirildi: ${escapeHtml(nowStr)}</div>
+    </div>
+    <div class="kpis">${kpiLine}</div>
+    <table><thead><tr>${ths}</tr></thead><tbody>${trs}</tbody></table>
+    <div class="sign"><span>Maktab direktori: _______________________</span><span>Bosh tahlilchi (J. To'xtayev): _______________________</span></div>
+    <script>window.onload = () => { setTimeout(() => window.print(), 250); };<\/script>
+  </body></html>`);
+  win.document.close();
+}
+
+function downloadLiveStudioReport(fmt) {
+  const model = getLiveStudioReportModel();
+  if (model.code === 'FULLSITE') {
+    window.open(`/uploads/Sergeli_TIM_Full_Site_Report_2026.${fmt}`, '_blank');
+    return;
+  }
+  if (model.eventId) {
+    downloadSelectedEventById(model.eventId, fmt);
+    return;
+  }
+  downloadCatalogReport(model.code, fmt);
+}
+
+async function downloadSelectedEventById(evId, fmt) {
   const ev = (state.events || []).find(e => String(e.id) === String(evId));
-  showToast(`⏳ Yuklab olinmoqda: ${ev ? ev.title : 'Tadbir'} (${fmt.toUpperCase()})...`);
+  const title = ev ? ev.title : 'Tadbir hisoboti';
+  showToast(`Yuklab olinmoqda: ${title} (${fmt.toUpperCase()})...`);
   try {
     const res = await fetch('/api/reports/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        format: fmt,
+        reportCode: 'EV-01',
+        reportTitle: title,
         scope: 'event',
         targetId: String(evId),
-        reportTitle: ev ? ev.title : 'Tadbir_hisoboti',
+        format: fmt,
         incEvents: true,
-        incAttendance: true,
-        incOfficialHeader: true
+        incOfficialHeader: true,
+        incStarastaInfo: true
       })
     });
-    if (!res.ok) throw new Error();
+    if (!res.ok) throw new Error('Failed');
     const blob = await res.blob();
-    const disposition = res.headers.get('Content-Disposition') || '';
-    let filename = `Tadbir_${evId}.${fmt}`;
-    const m = disposition.match(/filename="?([^";]+)"?/);
-    if (m && m[1]) filename = m[1];
     const url = window.URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = filename;
+    a.download = `Tadbir_${evId}.${fmt}`;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
+    a.remove();
     window.URL.revokeObjectURL(url);
-    showToast(`✅ Yuklab olindi: ${filename}`);
+    showToast(`✅ Yuklab olindi: Tadbir_${evId}.${fmt}`);
   } catch (err) {
-    showToast('⚠️ Hisobotni yuklab olishda xatolik');
+    showToast('⚠️ Yuklab olishda xatolik');
   }
-}
-
-function renderReportCatalog() {
-  renderCatalogSpotlight();
-  const container = document.getElementById('reportCatalogList');
-  if (!container || !state.reportCatalog) return;
-
-  let list = state.reportCatalog;
-
-  // Filter by category
-  if (state.catalogFilter && state.catalogFilter !== 'ALL') {
-    list = list.filter(r => r.category === state.catalogFilter);
-  }
-
-  // Filter by search query
-  if (state.catalogSearch && state.catalogSearch.trim() !== '') {
-    const q = state.catalogSearch.toLowerCase().trim();
-    list = list.filter(r =>
-      (r.code && r.code.toLowerCase().includes(q)) ||
-      (r.title && r.title.toLowerCase().includes(q)) ||
-      (r.description && r.description.toLowerCase().includes(q)) ||
-      (r.responsible && r.responsible.toLowerCase().includes(q))
-    );
-  }
-
-  const badge = document.getElementById('catalogCountBadge');
-  if (badge) badge.textContent = `${list.length} ta hisobot`;
-
-  if (list.length === 0) {
-    container.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding:40px; color:var(--muted);">Qidiruv bo\'yicha hisobot topilmadi.</div>';
-    return;
-  }
-
-  container.innerHTML = list.map(rep => {
-    const indicatorsHtml = (rep.indicators || []).slice(0, 4).map(ind => `
-      <span style="font-size:11px; background:var(--fill); border:1px solid var(--line); padding:2px 7px; border-radius:6px; color:var(--muted);">
-        ${escapeHtml(ind)}
-      </span>
-    `).join('');
-
-    return `
-      <div class="catalog-item-card">
-        <div class="catalog-item-main">
-          <div class="catalog-item-head">
-            <span class="rep-code-tag">${escapeHtml(rep.code)}</span>
-            <span class="tag tag-gray" style="font-size:11px;">${escapeHtml(rep.categoryName || rep.category)}</span>
-          </div>
-          <h4 class="catalog-item-title">${escapeHtml(rep.title)}</h4>
-          <p class="catalog-item-desc" style="margin-top:6px;">${escapeHtml(rep.description)}</p>
-          <div class="catalog-item-meta">
-            <span>Mas'ul: <b style="color:var(--ink);">${escapeHtml(rep.responsible)}</b></span>
-            <div style="display:flex; gap:5px; flex-wrap:wrap;">
-              ${indicatorsHtml}
-            </div>
-          </div>
-        </div>
-
-        <div class="catalog-item-actions">
-          <button class="btn small" onclick="openReportPreview('${escapeAttr(rep.code)}')">
-            👁 Ko'rish
-          </button>
-          <div style="display:flex; gap:5px; flex-wrap:wrap;">
-            <button class="fmt-badge-btn fmt-xlsx" title="Excel" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'xlsx')">XLSX</button>
-            <button class="fmt-badge-btn fmt-docx" title="Word" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'docx')">DOCX</button>
-            <button class="fmt-badge-btn fmt-pdf" title="PDF" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'pdf')">PDF</button>
-            <button class="fmt-badge-btn" title="CSV" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'csv')">CSV</button>
-            <button class="fmt-badge-btn" title="JSON" onclick="downloadCatalogReport('${escapeAttr(rep.code)}', 'json')">JSON</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }).join('');
 }
 
 function filterReportCatalog() {
@@ -3526,16 +3663,8 @@ function filterReportCatalog() {
 }
 
 function setCatalogFilter(cat) {
-  state.catalogFilter = cat;
-  const pills = document.querySelectorAll('#catalogCategoryPills .pill-btn');
-  pills.forEach(p => {
-    if (p.getAttribute('onclick') && p.getAttribute('onclick').includes(`'${cat}'`)) {
-      p.classList.add('active');
-    } else {
-      p.classList.remove('active');
-    }
-  });
-  renderReportCatalog();
+  const map = { ZAKOVAT: 'zakovat', TADBIRLAR: 'events', SPORT: 'sport', SERTIFIKATLAR: 'certs', CHSB: 'chsb', PARLAMENT: 'parliament', KABINET: 'parliament' };
+  selectReportStudioTab(map[(cat || '').toUpperCase()] || 'zakovat');
 }
 
 async function downloadCatalogReport(code, fmt) {
@@ -4064,6 +4193,45 @@ function escapeHtml(str) {
 // ==============================================
 state.adminUsers = [];
 
+async function loadAdminAiStatus() {
+  const badge = document.getElementById('adminAiStatusBadge');
+  if (!badge) return;
+  try {
+    const res = await fetch('/api/admin/settings/ai');
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.configured) {
+      badge.className = 'tag tag-green';
+      badge.textContent = `✅ Ulangan (${data.maskedKey || 'OK'})`;
+    } else {
+      badge.className = 'tag tag-gray';
+      badge.textContent = 'Ulanmagan';
+    }
+  } catch (e) {}
+}
+
+async function saveAdminAiKey() {
+  const inp = document.getElementById('adminGeminiKeyInput');
+  const key = inp ? inp.value.trim() : '';
+  try {
+    const res = await fetch('/api/admin/settings/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ geminiApiKey: key })
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok) {
+      if (inp) inp.value = '';
+      showToast('✅ ' + (data.message || 'Saqlandi'));
+      loadAdminAiStatus();
+    } else {
+      showToast('⚠️ ' + (data.error || 'Saqlashda xatolik'));
+    }
+  } catch (e) {
+    showToast('⚠️ Tarmoq xatosi');
+  }
+}
+
 async function loadAdminUsers() {
   const tbody = document.getElementById('adminUsersTableBody');
   if (!tbody) return;
@@ -4410,8 +4578,9 @@ async function loadZakovatTeams() {
   try {
     const res = await fetch('/api/zakovat/teams');
     zakovatTeams = await res.json();
+    state.zakovatTeams = Array.isArray(zakovatTeams) ? zakovatTeams : [];
     renderZakovatTeamsTable();
-    renderCatalogSpotlight();
+    renderReportStudio();
   } catch (err) {
     console.error('Zakovat teams load error', err);
   }

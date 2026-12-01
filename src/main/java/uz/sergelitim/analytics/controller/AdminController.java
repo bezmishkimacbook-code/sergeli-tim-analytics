@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import uz.sergelitim.analytics.model.SystemUser;
+import uz.sergelitim.analytics.repository.DatabaseService;
 import uz.sergelitim.analytics.service.AuthService;
 import uz.sergelitim.analytics.service.RoleService;
 
@@ -17,10 +18,12 @@ public class AdminController {
 
     private final RoleService roleService;
     private final AuthService authService;
+    private final DatabaseService db;
 
-    public AdminController(RoleService roleService, AuthService authService) {
+    public AdminController(RoleService roleService, AuthService authService, DatabaseService db) {
         this.roleService = roleService;
         this.authService = authService;
+        this.db = db;
     }
 
     private void checkAdmin(HttpServletRequest request) {
@@ -91,6 +94,41 @@ public class AdminController {
     }
 
     public record AdminResetPasswordRequest(String newPassword) {}
+    public record AiSettingsRequest(String geminiApiKey) {}
+
+    @GetMapping("/settings/ai")
+    public ResponseEntity<?> getAiSettings(HttpServletRequest request) {
+        try {
+            checkAdmin(request);
+            String key = db.getSetting("gemini_api_key");
+            if (key == null || key.isBlank()) {
+                key = System.getenv("GEMINI_API_KEY");
+            }
+            boolean configured = key != null && !key.isBlank();
+            String masked = configured && key.length() > 8
+                    ? key.substring(0, 4) + "••••••••" + key.substring(key.length() - 4)
+                    : (configured ? "••••••••" : "");
+            return ResponseEntity.ok(Map.of("configured", configured, "maskedKey", masked));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/settings/ai")
+    public ResponseEntity<?> saveAiSettings(@RequestBody AiSettingsRequest req, HttpServletRequest request) {
+        try {
+            checkAdmin(request);
+            String key = req != null && req.geminiApiKey() != null ? req.geminiApiKey().trim() : "";
+            db.setSetting("gemini_api_key", key);
+            return ResponseEntity.ok(Map.of(
+                    "success", true,
+                    "configured", !key.isBlank(),
+                    "message", key.isBlank() ? "Gemini Vision AI o'chirildi" : "Gemini Vision AI muvaffaqiyatli ulandi!"
+            ));
+        } catch (SecurityException e) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", e.getMessage()));
+        }
+    }
 
     @PostMapping("/users/{id}/password")
     public ResponseEntity<?> resetUserPassword(@PathVariable Long id, @RequestBody AdminResetPasswordRequest req, HttpServletRequest request) {

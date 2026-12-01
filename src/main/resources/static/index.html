@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=4.3">
+  <link rel="stylesheet" href="/styles.css?v=4.4">
   <!-- Chart.js for analytical visualizations -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
@@ -759,57 +759,51 @@
       <div class="cabinet-grid" id="cabinetCardsGrid"></div>
     </section>
 
-    <!-- 10. TAB: TAHLILIY HISOBOTLAR MARKAZI (CATALOG) -->
+    <!-- 10. TAB: LIVE REPORT STUDIO (CLEAN 1-SCREEN REPORTS) -->
     <section id="tab-catalog" class="tab-pane" style="display:none;">
       <div class="section-head">
         <div>
-          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <h1>Tahliliy Hisobotlar Markazi</h1>
-            <span class="tag" style="background:var(--accent); color:#ffffff !important; border:none; font-weight:700;">1 bosishda yuklab olish</span>
+          <h1>Hisobotlar</h1>
+          <p>Bo'limni tanlang — jadval darhol ochiladi va 1 bosishda Excel, Word, PDF yoki A4 chop etishga tayyor bo'ladi.</p>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn" onclick="openReportModal('school', '')">Maxsus konstruktor</button>
+        </div>
+      </div>
+
+      <!-- CLEAN 7-TAB REPORT SWITCHER -->
+      <div class="report-studio-tabs" id="reportStudioTabs">
+        <button type="button" class="rs-tab active" data-rtype="zakovat" onclick="selectReportStudioTab('zakovat')">🧠 Zakovat</button>
+        <button type="button" class="rs-tab" data-rtype="events" onclick="selectReportStudioTab('events')">📅 Tadbirlar</button>
+        <button type="button" class="rs-tab" data-rtype="sport" onclick="selectReportStudioTab('sport')">⚽ Sport</button>
+        <button type="button" class="rs-tab" data-rtype="certs" onclick="selectReportStudioTab('certs')">📜 Sertifikatlar</button>
+        <button type="button" class="rs-tab" data-rtype="chsb" onclick="selectReportStudioTab('chsb')">📊 CHSB Baholar</button>
+        <button type="button" class="rs-tab" data-rtype="cabinet" onclick="selectReportStudioTab('cabinet')">🏛 Parlament</button>
+        <button type="button" class="rs-tab" data-rtype="fullsite" onclick="selectReportStudioTab('fullsite')">🌐 To'liq hisobot</button>
+      </div>
+
+      <!-- LIVE REPORT CARD -->
+      <div class="card report-studio-card">
+        <div class="rs-toolbar">
+          <div class="rs-filters" id="rsSubFilters"></div>
+          <div class="rs-exports">
+            <input type="text" id="rsSearchInput" class="search-input" style="max-width:220px;" placeholder="Jadvaldan qidirish..." oninput="renderReportStudio()">
+            <button type="button" class="btn small primary" onclick="printLiveReportStudio()" title="Chiroyli oq A4 formatda chop etish yoki PDF saqlash">🖨 Chop etish / PDF</button>
+            <button type="button" class="fmt-badge-btn fmt-xlsx" onclick="downloadLiveStudioReport('xlsx')">⬇ Excel</button>
+            <button type="button" class="fmt-badge-btn fmt-docx" onclick="downloadLiveStudioReport('docx')">⬇ Word</button>
+            <button type="button" class="fmt-badge-btn fmt-pdf" onclick="downloadLiveStudioReport('pdf')">⬇ PDF</button>
           </div>
-          <p>sergelitim.uz to'liq hisoboti, har bir tadbir, Futbol Direktor Kubogi, Zakovat ligalari, CHSB va sertifikatlar</p>
         </div>
-        <div>
-          <button class="btn primary" onclick="openReportModal('school', '')">+ Maxsus hisobot tuzish</button>
+
+        <div class="rs-kpi-strip" id="rsKpiStrip"></div>
+
+        <div class="table-wrap" id="rsTableWrap">
+          <table>
+            <thead id="rsTableHead"></thead>
+            <tbody id="rsTableBody"></tbody>
+          </table>
         </div>
       </div>
-
-      <!-- 1. SPOTLIGHT QUICK REPORTS (1-CLICK DOWNLOAD) -->
-      <div class="reports-spotlight-grid" id="reportsSpotlightGrid"></div>
-
-      <!-- 2. PER-EVENT INSTANT REPORT PICKER -->
-      <div class="event-report-picker-card">
-        <div style="min-width:220px;">
-          <div style="font-weight:700; font-size:14.5px;">📅 Alohida tadbir bo'yicha hisobot</div>
-          <div style="font-size:12px; color:var(--muted);">Istalgan tadbirni tanlang va darhol yuklab oling</div>
-        </div>
-        <select id="catalogEventSelect" class="form-control" style="flex:1; min-width:240px;"></select>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button class="fmt-badge-btn fmt-xlsx" onclick="downloadSelectedEventReport('xlsx')">⬇ Excel (XLSX)</button>
-          <button class="fmt-badge-btn fmt-docx" onclick="downloadSelectedEventReport('docx')">⬇ Word (DOCX)</button>
-          <button class="fmt-badge-btn fmt-pdf" onclick="downloadSelectedEventReport('pdf')">⬇ PDF</button>
-        </div>
-      </div>
-
-      <!-- 3. CATALOG FILTER & SEARCH BAR -->
-      <div class="catalog-filter-bar">
-        <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-          <input type="text" id="catalogSearchInput" class="form-control" style="flex:1; min-width:240px;" placeholder="🔍 Hisobot kodi yoki nomi bo'yicha qidirish (masalan: Zakovat, Futbol, CHSB, Sertifikat)..." oninput="filterReportCatalog()">
-          <span class="tag tag-gray" id="catalogCountBadge">0 ta hisobot</span>
-        </div>
-        <div class="filter-pills" id="catalogCategoryPills">
-          <button class="pill-btn active" onclick="setCatalogFilter('ALL')">Barchasi</button>
-          <button class="pill-btn" onclick="setCatalogFilter('TADBIR')">📅 Tadbirlar</button>
-          <button class="pill-btn" onclick="setCatalogFilter('SPORT')">⚽ Sport / Chempionatlar</button>
-          <button class="pill-btn" onclick="setCatalogFilter('ZAKOVAT')">🧠 Zakovat (5-7 | 8-11)</button>
-          <button class="pill-btn" onclick="setCatalogFilter('SERTIFIKAT')">📜 Sertifikatlar</button>
-          <button class="pill-btn" onclick="setCatalogFilter('CHSB')">📊 CHSB va Baholar</button>
-          <button class="pill-btn" onclick="setCatalogFilter('VAZIRLIK')">🏛 Vazirlar (KPI)</button>
-        </div>
-      </div>
-
-      <!-- 4. CLEAN 2-COLUMN CATALOG GRID -->
-      <div class="catalog-list" id="reportCatalogList"></div>
     </section>
 
     <!-- 11. TAB: BOSHQARUV (CHIEF ANALYST ADMIN PANEL) -->
@@ -846,6 +840,23 @@
           <div class="kpi-label">Xavfsizlik darajasi</div>
           <div class="kpi-val" style="color:#38bdf8; font-size:20px;">🔒 Yuqori himoya</div>
           <div class="kpi-sub">Brute-force filtri: 5 xato = 15 min blok</div>
+        </div>
+      </div>
+
+      <!-- AI VISION (GEMINI) SETTINGS CARD -->
+      <div class="card" style="margin-bottom:20px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:10px;">
+          <div>
+            <h3 style="margin:0; font-size:16px;">🤖 AI Vision (Gemini) — Sertifikatlarni ko'z bilan tekshirish</h3>
+            <div style="font-size:12.5px; color:var(--muted); margin-top:3px;">
+              Bepul <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" style="color:var(--accent);">Google AI Studio API kalitini</a> kiriting — neyrotarmoq shriftlar, muhr, imzo, fotoshop va matnni ko'z bilan tekshiradi.
+            </div>
+          </div>
+          <span class="tag tag-gray" id="adminAiStatusBadge">Ulanmagan</span>
+        </div>
+        <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+          <input type="password" id="adminGeminiKeyInput" class="form-control" style="flex:1; min-width:260px;" placeholder="AIzaSy... (bo'sh qoldirib saqlasangiz o'chadi)">
+          <button type="button" class="btn primary small" onclick="saveAdminAiKey()">Saqlash</button>
         </div>
       </div>
 
@@ -1943,6 +1954,6 @@
     </div><!-- /.app-main -->
   </div><!-- /.app-shell -->
 
-  <script src="/app.js?v=4.3"></script>
+  <script src="/app.js?v=4.4"></script>
 </body>
 </html>

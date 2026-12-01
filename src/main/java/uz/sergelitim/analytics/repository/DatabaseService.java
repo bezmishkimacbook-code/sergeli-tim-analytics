@@ -213,6 +213,14 @@ public class DatabaseService {
                 );
             """);
 
+            // Key-value app settings (e.g. optional Gemini Vision API key for AI certificate inspection)
+            stmt.execute("""
+                CREATE TABLE IF NOT EXISTS app_settings (
+                    setting_key TEXT PRIMARY KEY,
+                    setting_value TEXT
+                );
+            """);
+
             seedInitialData(conn);
             seedRolesAndUsers(conn);
         } catch (SQLException e) {
@@ -523,6 +531,26 @@ public class DatabaseService {
         }
         try (Statement s = conn.createStatement()) {
             s.execute("UPDATE certificates SET status = CASE WHEN verified = 1 THEN 'TASDIQLANGAN' ELSE 'KUTILMOQDA' END WHERE status IS NULL OR TRIM(status) = ''");
+        } catch (Exception ignored) {}
+    }
+
+    public String getSetting(String key) {
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement("SELECT setting_value FROM app_settings WHERE setting_key = ?")) {
+            ps.setString(1, key);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) return rs.getString("setting_value");
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    public void setSetting(String key, String value) {
+        try (Connection conn = getConnection();
+             PreparedStatement ps = conn.prepareStatement("INSERT OR REPLACE INTO app_settings (setting_key, setting_value) VALUES (?, ?)")) {
+            ps.setString(1, key);
+            ps.setString(2, value != null ? value.trim() : "");
+            ps.executeUpdate();
         } catch (Exception ignored) {}
     }
 }
