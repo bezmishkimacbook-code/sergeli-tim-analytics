@@ -888,8 +888,8 @@ public class TelegramBotService {
             return false;
         }
 
-        // Allow Latin, Cyrillic, Uzbek apostrophes (straight ', backtick `, modifier ʻ ʼ, and curly ‘ ’ from iOS/Android)
-        if (!clean.matches("^[a-zA-Zа-яА-ЯёЁoʻoʼgʻgʼʻʼ'‘’`\\.\\-\\s]+$")) {
+        // Allow Latin, Cyrillic (incl. Uzbek ў қ ғ ҳ), Uzbek apostrophes (straight ', backtick `, modifier ʻ ʼ, and curly ‘ ’ from iOS/Android)
+        if (!clean.matches("^[a-zA-Zа-яА-ЯёЁўЎқҚғҒҳҲoʻoʼgʻgʼʻʼ'‘’`\\.\\-\\s]+$")) {
             return false;
         }
 
@@ -900,7 +900,7 @@ public class TelegramBotService {
         }
         int validWords = 0;
         for (String p : parts) {
-            String lettersOnly = p.replaceAll("[^a-zA-Zа-яА-ЯёЁ]", "");
+            String lettersOnly = p.replaceAll("[^a-zA-Zа-яА-ЯёЁўЎқҚғҒҳҲ]", "");
             if (lettersOnly.length() >= 2) {
                 validWords++;
             }
@@ -1117,7 +1117,7 @@ public class TelegramBotService {
         if (matchedStudent == null) {
             Student ns = new Student();
             ns.setClassId(info.schoolClass.getId());
-            ns.setFullName(rawStudent);
+            ns.setFullName(FuzzyMatcher.toUzbekLatinIfCyrillic(rawStudent));
             ns.setGender("ERKAK");
             matchedStudent = studentService.saveStudent(ns);
         }
@@ -1301,7 +1301,7 @@ public class TelegramBotService {
                     // Create new student in this class if not found
                     Student newS = new Student();
                     newS.setClassId(session.schoolClass.getId());
-                    newS.setFullName(text.trim());
+                    newS.setFullName(FuzzyMatcher.toUzbekLatinIfCyrillic(text.trim()));
                     newS.setGender("ERKAK");
                     matched = studentService.saveStudent(newS);
                 }
@@ -1502,7 +1502,7 @@ public class TelegramBotService {
         if (matchedStudent == null) {
             Student ns = new Student();
             ns.setClassId(matchedClass.getId());
-            ns.setFullName(rawStudent);
+            ns.setFullName(FuzzyMatcher.toUzbekLatinIfCyrillic(rawStudent));
             ns.setGender("ERKAK");
             matchedStudent = studentService.saveStudent(ns);
         }
@@ -1738,7 +1738,7 @@ public class TelegramBotService {
             if (matchedStudent == null) {
                 Student ns = new Student();
                 ns.setClassId(rowClass.getId());
-                ns.setFullName(studentName);
+                ns.setFullName(FuzzyMatcher.toUzbekLatinIfCyrillic(studentName));
                 ns.setGender("ERKAK");
                 matchedStudent = studentService.saveStudent(ns);
                 if (matchedStudent != null) classStudents.add(matchedStudent);
@@ -1816,7 +1816,7 @@ public class TelegramBotService {
         if (matchedStudent == null) {
             Student ns = new Student();
             ns.setClassId(matchedClass.getId());
-            ns.setFullName(studentName);
+            ns.setFullName(FuzzyMatcher.toUzbekLatinIfCyrillic(studentName));
             ns.setGender("ERKAK");
             matchedStudent = studentService.saveStudent(ns);
         }

@@ -219,7 +219,7 @@ public class ApiController {
             if (student == null) {
                 Student ns = new Student();
                 ns.setClassId(rowClass.getId());
-                ns.setFullName(studentName);
+                ns.setFullName(uz.sergelitim.analytics.util.FuzzyMatcher.toUzbekLatinIfCyrillic(studentName));
                 ns.setGender("ERKAK");
                 student = studentService.saveStudent(ns);
                 if (student != null) clsStudents.add(student);

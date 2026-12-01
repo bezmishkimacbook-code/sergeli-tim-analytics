@@ -64,6 +64,69 @@ public class FuzzyMatcher {
     }
 
     /**
+     * Converts Cyrillic Uzbek/Russian names to clean Uzbek Latin while preserving Latin text and capitalization.
+     * Example: "Малика Олимова" -> "Malika Olimova", "Тўхтаев Жаҳонгир" -> "To'xtayev Jahongir".
+     */
+    public static String toUzbekLatinIfCyrillic(String input) {
+        if (input == null || input.isBlank()) return input;
+        if (!input.matches(".*[а-яА-ЯёЁўЎқҚғҒҳҲ].*")) {
+            return input.trim();
+        }
+        String s = input.trim();
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            boolean upper = Character.isUpperCase(ch);
+            char lo = Character.toLowerCase(ch);
+            String mapped = switch (lo) {
+                case 'а' -> "a";
+                case 'б' -> "b";
+                case 'в' -> "v";
+                case 'г' -> "g";
+                case 'ғ' -> "g'";
+                case 'д' -> "d";
+                case 'е' -> (i == 0 || !Character.isLetter(s.charAt(i - 1))) ? "ye" : "e";
+                case 'ё' -> "yo";
+                case 'ж' -> "j";
+                case 'з' -> "z";
+                case 'и' -> "i";
+                case 'й' -> "y";
+                case 'к' -> "k";
+                case 'қ' -> "q";
+                case 'л' -> "l";
+                case 'м' -> "m";
+                case 'н' -> "n";
+                case 'о' -> "o";
+                case 'п' -> "p";
+                case 'р' -> "r";
+                case 'с' -> "s";
+                case 'т' -> "t";
+                case 'у' -> "u";
+                case 'ў' -> "o'";
+                case 'ф' -> "f";
+                case 'х' -> "x";
+                case 'ҳ' -> "h";
+                case 'ц' -> "ts";
+                case 'ч' -> "ch";
+                case 'ш', 'щ' -> "sh";
+                case 'ъ' -> "'";
+                case 'ь' -> "";
+                case 'ы' -> "i";
+                case 'э' -> "e";
+                case 'ю' -> "yu";
+                case 'я' -> "ya";
+                default -> String.valueOf(ch);
+            };
+            if (upper && !mapped.isEmpty()) {
+                sb.append(Character.toUpperCase(mapped.charAt(0))).append(mapped.substring(1));
+            } else {
+                sb.append(mapped);
+            }
+        }
+        return sb.toString().replaceAll("\\s+", " ").trim();
+    }
+
+    /**
      * Resolves class from user input (e.g. "9-Б", "9b", "9-02-a", "11-г", "7 v", "10 04 e").
      */
     public static SchoolClass matchClass(String rawInput, List<SchoolClass> classes) {
