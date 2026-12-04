@@ -662,6 +662,16 @@ public class TelegramBotService {
     }
 
     private void appendCollectedPhotos(long chatId, String sender, List<String> newUrls) {
+        MultiPhotoSession existingNow = multiPhotoSessions.get(chatId);
+        // Never wipe an active EACH_STUDENT queue if user forwards extra photos mid-queue!
+        if (existingNow != null && "EACH_STUDENT".equals(existingNow.mode)
+                && (System.currentTimeMillis() - existingNow.updatedAt) < 30 * 60 * 1000L) {
+            existingNow.fileUrls.addAll(newUrls);
+            existingNow.updatedAt = System.currentTimeMillis();
+            sendMd(chatId, "📸 Navbatga yana **" + newUrls.size() + " ta** rasm qo'shildi (jami **" + existingNow.fileUrls.size() + " ta**).\nHozirgi rasm egasini yozib davom eting!");
+            return;
+        }
+
         MultiPhotoSession ms = multiPhotoSessions.compute(chatId, (k, existing) -> {
             if (existing != null && ("COLLECTING".equals(existing.mode) || "ONE_STUDENT".equals(existing.mode))
                     && (System.currentTimeMillis() - existing.updatedAt) < 30 * 60 * 1000L) {
@@ -839,19 +849,20 @@ public class TelegramBotService {
 
             cancelCollectDebounce(buf.chatId);
 
-            // 0. If user is inside the interactive wizard at AWAIT_PHOTO -> save ALL album photos cleanly to that student!
+            // 0. If user is inside the interactive wizard -> handle cleanly so stale wizard NEVER hijacks album text!
             UserSession activeWizard = sessions.get(buf.chatId);
             if (activeWizard != null) {
                 if ("AWAIT_PHOTO".equals(activeWizard.step) && activeWizard.student != null) {
                     saveWizardMultiplePhotos(buf.chatId, activeWizard, fileUrls, buf.sender);
                     return;
-                } else if ("AWAIT_CLASS".equals(activeWizard.step) && "CERT".equals(activeWizard.mode)) {
-                    sessions.remove(buf.chatId);
                 } else if ("AWAIT_STUDENT_PHOTO".equals(activeWizard.step) && activeWizard.student != null) {
                     studentService.updateStudentPhoto(activeWizard.student.getId(), fileUrls.get(0));
                     sessions.remove(buf.chatId);
                     sendMd(buf.chatId, "✅ **" + activeWizard.student.getFullName() + "** ning shaxsiy rasmi yangilandi!", getMainMenuKeyboard());
                     return;
+                } else {
+                    // User abandoned mid-wizard text step and dropped an album directly -> clear wizard cleanly!
+                    sessions.remove(buf.chatId);
                 }
             }
 
@@ -1433,8 +1444,8 @@ public class TelegramBotService {
     public static List<String> splitMultipleCertTitles(String certDetails) {
         if (certDetails == null || certDetails.isBlank()) return List.of();
         String trimmed = certDetails.trim();
-        // Split on semicolon, OR comma NOT surrounded by digits (so "7,5" stays intact while "IELTS 7.5, SAT 1400" splits!)
-        String[] raw = trimmed.split("\\s*;\\s*|(?<!\\d)\\s*,\\s*(?!\\d)|(?<=\\d)\\s*,\\s+(?=[a-zA-Zа-яА-ЯёЁўЎқҚғҒҳҲ])");
+        // Split on semicolon, OR comma NOT between two digits (so "7,5" stays intact while "IELTS 7.5,SAT 1400" and "IELTS 7.5, SAT 1400" both split!)
+        String[] raw = trimmed.split("\\s*;\\s*|(?<!\\d)\\s*,\\s*(?!\\d)|(?<=\\d)\\s*,\\s*(?=[a-zA-Zа-яА-ЯёЁўЎқҚғҒҳҲ])");
         List<String> out = new ArrayList<>();
         for (String piece : raw) {
             String clean = piece.trim();

@@ -48,6 +48,8 @@ class TelegramBotServiceTest {
     void splitsInlineMultipleCertsWithoutBreakingDecimalCommas() {
         assertThat(TelegramBotService.splitMultipleCertTitles("IELTS 7.5, SAT 1450, CEFR B2"))
                 .containsExactly("IELTS 7.5", "SAT 1450", "CEFR B2");
+        assertThat(TelegramBotService.splitMultipleCertTitles("IELTS 7.5,SAT 1400"))
+                .containsExactly("IELTS 7.5", "SAT 1400");
         assertThat(TelegramBotService.splitMultipleCertTitles("IELTS 7.5; Python 95%"))
                 .containsExactly("IELTS 7.5", "Python 95%");
         assertThat(TelegramBotService.splitMultipleCertTitles("IELTS 7,5"))

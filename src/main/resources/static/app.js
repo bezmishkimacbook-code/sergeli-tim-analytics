@@ -3424,7 +3424,7 @@ function getLiveStudioReportModel() {
   if (tab === 'sport') {
     const sportEvs = (state.events || []).filter(e =>
       (e.category || '').toLowerCase().includes('sport') ||
-      (e.title || '').toLowerCase().match(/futbol|kubok|shaxmat|voleybol|sport/)
+      (e.title || '').toLowerCase().match(/futbol|kubok|shaxmat|voleybol|sport|taekvondo|quvnoq|chempionat/)
     );
     const rows = sportEvs.map((e, i) => [
       String(i + 1),
@@ -3563,7 +3563,13 @@ function renderReportStudio() {
     tbody.innerHTML = `<tr><td colspan="${model.headers.length}" style="text-align:center; padding:32px; color:var(--muted);">Ushbu bo'lim bo'yicha ma'lumot topilmadi.</td></tr>`;
   } else {
     tbody.innerHTML = model.rows.map(r =>
-      `<tr>${r.map((cell, idx) => `<td${idx === 0 ? ' class="mono-num" style="font-weight:700;"' : ''}>${escapeHtml(cell)}</td>`).join('')}</tr>`
+      `<tr>${r.map((cell, idx) => {
+        const s = String(cell ?? '');
+        const isShortCode = idx === 0 || /^(\d{4}-\d{2}-\d{2}|\d{1,2}-\d{2}-[A-Z]|\d{1,2}-[A-Z]|\+998[\d\s\-]+|\d+(\.\d+)?\s*\/\s*\d+)$/i.test(s.trim());
+        const cls = idx === 0 ? 'mono-num nowrap-cell' : (isShortCode ? 'nowrap-cell' : '');
+        const style = idx === 0 ? ' style="font-weight:700;"' : '';
+        return `<td${cls ? ` class="${cls}"` : ''}${style}>${escapeHtml(cell)}</td>`;
+      }).join('')}</tr>`
     ).join('');
   }
 }
@@ -3610,15 +3616,39 @@ function printLiveReportStudio() {
 
 function downloadLiveStudioReport(fmt) {
   const model = getLiveStudioReportModel();
+  if (fmt === 'png') {
+    const a = document.createElement('a');
+    a.href = '/uploads/00_Sergeli_TIM_Poster_Oct_Dec_2026.png';
+    a.download = 'Sergeli_TIM_Infografika_Poster_2026.png';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast('✅ PNG Infografika posteri yuklab olindi!');
+    return;
+  }
   if (model.code === 'FULLSITE') {
-    window.open(`/uploads/Sergeli_TIM_Full_Site_Report_2026.${fmt}`, '_blank');
+    const a = document.createElement('a');
+    a.href = `/uploads/Sergeli_TIM_Full_Site_Report_2026.${fmt}`;
+    a.download = `Sergeli_TIM_Full_Report_Oct_Dec_2026.${fmt}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    showToast(`✅ To'liq hisobot (${fmt.toUpperCase()}) yuklab olindi!`);
     return;
   }
   if (model.eventId) {
     downloadSelectedEventById(model.eventId, fmt);
     return;
   }
-  downloadCatalogReport(model.code, fmt);
+  const extraOpts = {};
+  if ((reportStudioState.tab === 'certs' || reportStudioState.tab === 'chsb') && reportStudioState.classFilter) {
+    extraOpts.scope = 'class';
+    extraOpts.targetId = reportStudioState.classFilter;
+    extraOpts.title = `${model.title} — ${reportStudioState.classFilter}`;
+  } else {
+    extraOpts.title = model.title;
+  }
+  downloadCatalogReport(model.code, fmt, extraOpts);
 }
 
 async function downloadSelectedEventById(evId, fmt) {
@@ -3663,32 +3693,35 @@ function filterReportCatalog() {
 }
 
 function setCatalogFilter(cat) {
-  const map = { ZAKOVAT: 'zakovat', TADBIRLAR: 'events', SPORT: 'sport', SERTIFIKATLAR: 'certs', CHSB: 'chsb', PARLAMENT: 'parliament', KABINET: 'parliament' };
+  const map = { ZAKOVAT: 'zakovat', TADBIRLAR: 'events', SPORT: 'sport', SERTIFIKATLAR: 'certs', CHSB: 'chsb', PARLAMENT: 'cabinet', KABINET: 'cabinet' };
   selectReportStudioTab(map[(cat || '').toUpperCase()] || 'zakovat');
 }
 
-async function downloadCatalogReport(code, fmt) {
-  const rep = state.reportCatalog.find(r => r.code === code);
-  const title = rep ? rep.title : 'hisobot';
+async function downloadCatalogReport(code, fmt, extraOpts = {}) {
+  const rep = (state.reportCatalog || []).find(r => r.code === code);
+  const upperCode = (code || '').toUpperCase();
+  const title = extraOpts.title || (rep ? rep.title : 'hisobot');
   const cat = rep ? (rep.category || '').toUpperCase() : '';
   showToast(`Yuklab olinmoqda: ${code} (${fmt.toUpperCase()})...`);
 
-  // Tailor flags strictly based on category so tables do not mix up
+  // Tailor flags strictly based on code prefix and category so tables NEVER mix up even before catalog loads
   let incStudents = false;
   let incCerts = false;
   let incBsb = false;
+  let incChsb = false;
   let incEvents = false;
 
-  if (cat === 'CHSB') {
+  if (upperCode.startsWith('CHSB') || cat === 'CHSB') {
     incBsb = true;
-  } else if (cat === 'SERTIFIKAT' || (rep && rep.code && rep.code.startsWith('CERT'))) {
+    incChsb = true;
+  } else if (upperCode.startsWith('CERT') || cat === 'SERTIFIKAT') {
     incCerts = true;
-  } else if (cat === 'TADBIR' || cat === 'SPORT' || cat === 'ZAKOVAT' || (rep && rep.targetScope === 'event')) {
+  } else if (upperCode.startsWith('EV') || upperCode.startsWith('SPORT') || upperCode.startsWith('ZAK')
+      || cat === 'TADBIR' || cat === 'SPORT' || cat === 'ZAKOVAT' || (rep && rep.targetScope === 'event')) {
     incEvents = true;
-  } else if (cat === 'VAZIRLIK') {
-    // Cabinet specialized export
+  } else if (upperCode.startsWith('CAB') || upperCode.startsWith('VAZ') || cat === 'VAZIRLIK') {
+    // Cabinet specialized export handled by CAB/VAZ code prefix
   } else {
-    // General school export
     incStudents = true;
   }
 
@@ -3700,10 +3733,12 @@ async function downloadCatalogReport(code, fmt) {
         reportCode: code,
         reportTitle: title,
         format: fmt,
-        scope: rep ? rep.targetScope : 'school',
+        scope: extraOpts.scope || (rep ? rep.targetScope : 'school'),
+        targetId: extraOpts.targetId || '',
         incStudentList: incStudents,
         incCertificates: incCerts,
         incBsb: incBsb,
+        incChsb: incChsb,
         incEvents: incEvents,
         incOfficialHeader: true,
         incStarastaInfo: true

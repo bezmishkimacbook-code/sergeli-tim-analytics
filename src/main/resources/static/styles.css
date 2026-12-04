@@ -2782,3 +2782,8 @@ textarea:focus-visible {
 .forensic-acc[open] .forensic-checks-grid {
   margin-top: 8px;
 }
+
+.nowrap-cell,
+td.mono-num {
+  white-space: nowrap;
+}

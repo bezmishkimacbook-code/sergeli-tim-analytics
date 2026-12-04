@@ -146,9 +146,8 @@ public class ReportExportService {
     private List<SchoolEvent> filterSportEvents() {
         return eventService.getAllEvents().stream()
                 .filter(e -> (e.getCategory() != null && e.getCategory().toLowerCase().contains("sport"))
-                        || (e.getTitle() != null && (e.getTitle().toLowerCase().contains("sport")
-                        || e.getTitle().toLowerCase().contains("futbol")
-                        || e.getTitle().toLowerCase().contains("kubok"))))
+                        || (e.getTitle() != null && e.getTitle().toLowerCase()
+                        .matches(".*(sport|futbol|kubok|taekvondo|quvnoq|shaxmat|voleybol|basketbol|chempionat).*")))
                 .collect(Collectors.toList());
     }
 
@@ -1149,6 +1148,13 @@ public class ReportExportService {
             pgMar.setLeft(java.math.BigInteger.valueOf(720));
             pgMar.setRight(java.math.BigInteger.valueOf(720));
 
+            for (XWPFParagraph p : doc.getParagraphs()) {
+                for (XWPFRun run : p.getRuns()) {
+                    var rPr = run.getCTR().isSetRPr() ? run.getCTR().getRPr() : run.getCTR().addNewRPr();
+                    if (rPr.sizeOfNoProofArray() == 0) rPr.addNewNoProof();
+                }
+            }
+
             for (XWPFTable table : doc.getTables()) {
                 table.setWidth("100%");
                 table.setCellMargins(90, 120, 90, 120);
@@ -1156,20 +1162,25 @@ public class ReportExportService {
                 for (int rIdx = 0; rIdx < rows.size(); rIdx++) {
                     XWPFTableRow row = rows.get(rIdx);
                     boolean isHeader = (rIdx == 0);
+                    if (isHeader) row.setRepeatHeader(true);
                     String fillHex = isHeader ? "0F294A" : (rIdx % 2 == 1 ? "FFFFFF" : "F1F5F9");
                     String textHex = isHeader ? "FFFFFF" : "1E293B";
                     for (var cell : row.getTableCells()) {
                         var tcPr = cell.getCTTc().isSetTcPr() ? cell.getCTTc().getTcPr() : cell.getCTTc().addNewTcPr();
                         var shd = tcPr.isSetShd() ? tcPr.getShd() : tcPr.addNewShd();
+                        shd.setVal(org.openxmlformats.schemas.wordprocessingml.x2006.main.STShd.CLEAR);
+                        shd.setColor("auto");
                         shd.setFill(fillHex);
                         for (XWPFParagraph p : cell.getParagraphs()) {
                             p.setSpacingBefore(0);
                             p.setSpacingAfter(0);
                             for (XWPFRun run : p.getRuns()) {
-                                run.setFontFamily("Calibri");
-                                run.setFontSize(isHeader ? 10 : 9);
+                                run.setFontFamily("Arial");
+                                run.setFontSize(isHeader ? 9 : 9);
                                 run.setBold(isHeader);
                                 run.setColor(textHex);
+                                var rPr = run.getCTR().isSetRPr() ? run.getCTR().getRPr() : run.getCTR().addNewRPr();
+                                if (rPr.sizeOfNoProofArray() == 0) rPr.addNewNoProof();
                             }
                         }
                     }
@@ -1453,6 +1464,31 @@ public class ReportExportService {
     // ==========================================
     // 3. PDF (.PDF) GENERATION (OPENPDF)
     // ==========================================
+    private com.lowagie.text.Font createUnicodePdfFont(float size, int style, Color color) {
+        String[] candidates = (style == com.lowagie.text.Font.BOLD)
+                ? new String[]{
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+                        "/System/Library/Fonts/Supplemental/Arial Bold.ttf"
+                }
+                : new String[]{
+                        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+                        "/System/Library/Fonts/Supplemental/Arial.ttf"
+                };
+        for (String path : candidates) {
+            try {
+                java.io.File f = new java.io.File(path);
+                if (f.exists()) {
+                    com.lowagie.text.pdf.BaseFont bf = com.lowagie.text.pdf.BaseFont.createFont(
+                            path, com.lowagie.text.pdf.BaseFont.IDENTITY_H, com.lowagie.text.pdf.BaseFont.EMBEDDED);
+                    return new com.lowagie.text.Font(bf, size, com.lowagie.text.Font.NORMAL, color);
+                }
+            } catch (Exception ignored) {}
+        }
+        return FontFactory.getFont(style == com.lowagie.text.Font.BOLD ? FontFactory.HELVETICA_BOLD : FontFactory.HELVETICA, size, color);
+    }
+
     public byte[] generatePdf(ReportRequest req) throws DocumentException, IOException {
         if (isEventRequest(req)) {
             return generateEventPdf(req);
@@ -1463,11 +1499,11 @@ public class ReportExportService {
             PdfWriter.getInstance(document, out);
             document.open();
 
-            com.lowagie.text.Font titleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 14, Color.BLACK);
-            com.lowagie.text.Font subTitleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11, new Color(0, 113, 227));
-            com.lowagie.text.Font normalFont = FontFactory.getFont(FontFactory.HELVETICA, 9, Color.DARK_GRAY);
-            com.lowagie.text.Font boldFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.BLACK);
-            com.lowagie.text.Font headerFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.WHITE);
+            com.lowagie.text.Font titleFont = createUnicodePdfFont(14, com.lowagie.text.Font.BOLD, Color.BLACK);
+            com.lowagie.text.Font subTitleFont = createUnicodePdfFont(11, com.lowagie.text.Font.BOLD, new Color(15, 41, 74));
+            com.lowagie.text.Font normalFont = createUnicodePdfFont(9, com.lowagie.text.Font.NORMAL, new Color(30, 41, 59));
+            com.lowagie.text.Font boldFont = createUnicodePdfFont(9, com.lowagie.text.Font.BOLD, Color.BLACK);
+            com.lowagie.text.Font headerFont = createUnicodePdfFont(9, com.lowagie.text.Font.BOLD, Color.WHITE);
 
             // Official Header
             if (req.isIncOfficialHeader()) {
@@ -1727,11 +1763,11 @@ public class ReportExportService {
             PdfWriter.getInstance(document, out);
             document.open();
 
-            com.lowagie.text.Font titleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 14, Color.BLACK);
-            com.lowagie.text.Font subTitleFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 11, new Color(0, 113, 227));
-            com.lowagie.text.Font normalFont = FontFactory.getFont(FontFactory.HELVETICA, 9, Color.DARK_GRAY);
-            com.lowagie.text.Font boldFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.BLACK);
-            com.lowagie.text.Font headerFont = FontFactory.getFont(FontFactory.HELVETICA_BOLD, 9, Color.WHITE);
+            com.lowagie.text.Font titleFont = createUnicodePdfFont(14, com.lowagie.text.Font.BOLD, Color.BLACK);
+            com.lowagie.text.Font subTitleFont = createUnicodePdfFont(11, com.lowagie.text.Font.BOLD, new Color(15, 41, 74));
+            com.lowagie.text.Font normalFont = createUnicodePdfFont(9, com.lowagie.text.Font.NORMAL, new Color(30, 41, 59));
+            com.lowagie.text.Font boldFont = createUnicodePdfFont(9, com.lowagie.text.Font.BOLD, Color.BLACK);
+            com.lowagie.text.Font headerFont = createUnicodePdfFont(9, com.lowagie.text.Font.BOLD, Color.WHITE);
 
             String target = req.getTargetId();
             SchoolEvent ev = null;
