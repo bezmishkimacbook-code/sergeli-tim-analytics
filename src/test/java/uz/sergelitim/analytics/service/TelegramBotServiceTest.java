@@ -153,4 +153,17 @@ class TelegramBotServiceTest {
                 .findFirst().orElseThrow();
         assertThat(nodira.getFileUrl()).isEmpty();
     }
+
+    @Test
+    void convertsMarkdownToSafeTelegramHtmlWithoutBreakingUnderscores() {
+        String raw = "👋 **Assalomu alaykum!** @Sergeli_TIM_Analitika_bot (10-04_T)\n"
+                + "Namuna: `9-B Jasur Karimov IELTS 7.5`\n"
+                + "*tasdiqlangach xabar keladi* <tag> & ok";
+        String html = TelegramBotService.markdownToTelegramHtml(raw);
+        assertThat(html).contains("<b>Assalomu alaykum!</b>");
+        assertThat(html).contains("@Sergeli_TIM_Analitika_bot (10-04_T)");
+        assertThat(html).contains("<code>9-B Jasur Karimov IELTS 7.5</code>");
+        assertThat(html).contains("<i>tasdiqlangach xabar keladi</i>");
+        assertThat(html).contains("&lt;tag&gt; &amp; ok");
+    }
 }

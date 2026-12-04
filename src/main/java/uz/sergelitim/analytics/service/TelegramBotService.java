@@ -10,7 +10,9 @@ import com.pengrad.telegrambot.model.PhotoSize;
 import com.pengrad.telegrambot.model.Update;
 import com.pengrad.telegrambot.model.request.*;
 import com.pengrad.telegrambot.request.AnswerCallbackQuery;
+import com.pengrad.telegrambot.request.DeleteWebhook;
 import com.pengrad.telegrambot.request.GetFile;
+import com.pengrad.telegrambot.request.GetUpdates;
 import com.pengrad.telegrambot.request.SendMessage;
 import com.pengrad.telegrambot.request.SendPhoto;
 import com.pengrad.telegrambot.request.SetMyCommands;
@@ -70,16 +72,66 @@ public class TelegramBotService {
     private final Map<Long, SchoolClass> lastWizardClassByChat = new ConcurrentHashMap<>();
     private final Map<Long, Student> lastWizardStudentByChat = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<Long, ScheduledFuture<?>> collectPromptDebouncers = new ConcurrentHashMap<>();
+    private final Set<Long> cancelKbActiveChats = ConcurrentHashMap.newKeySet();
 
-    // Safe message sender: chunks messages > 3800 chars, converts **bold** to Telegram legacy *bold*, and falls back to plain text on Markdown error
+    private static class PendingClassRetry {
+        String text;
+        List<String> fileUrls;
+        String sender;
+        long updatedAt = System.currentTimeMillis();
+    }
+    private final Map<Long, PendingClassRetry> pendingClassRetryByChat = new ConcurrentHashMap<>();
+
+    /**
+     * Converts lightweight markdown (**bold**, *italic*, `code`) into safe Telegram HTML
+     * so underscores in usernames (@Sergeli_TIM_Analitika_bot), class codes (10-04_T), and apostrophes NEVER break formatting.
+     */
+    public static String markdownToTelegramHtml(String text) {
+        if (text == null || text.isEmpty()) return "";
+        String escaped = text
+                .replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;");
+
+        // Protect inline `code` spans first so ** or * inside code aren't touched
+        List<String> codeTokens = new ArrayList<>();
+        java.util.regex.Matcher cm = java.util.regex.Pattern.compile("`([^`\\n]+)`").matcher(escaped);
+        StringBuffer sbCode = new StringBuffer();
+        while (cm.find()) {
+            int idx = codeTokens.size();
+            codeTokens.add("<code>" + cm.group(1) + "</code>");
+            cm.appendReplacement(sbCode, "§§CODE" + idx + "§§");
+        }
+        cm.appendTail(sbCode);
+        String out = sbCode.toString();
+
+        // **bold** -> <b>bold</b>
+        out = out.replaceAll("\\*\\*([^*\\n]+?)\\*\\*", "<b>$1</b>");
+        // *italic* -> <i>italic</i> (only matched pairs on same line, not bullet asterisks)
+        out = out.replaceAll("(?<![\\w*])\\*([^\\s*][^*\\n]*?[^\\s*]|[^\\s*])\\*(?![\\w*])", "<i>$1</i>");
+
+        for (int i = 0; i < codeTokens.size(); i++) {
+            out = out.replace("§§CODE" + i + "§§", codeTokens.get(i));
+        }
+        return out;
+    }
+
+    // Safe message sender: chunks > 3800 chars, renders crisp Telegram HTML (tap-to-copy <code>, never breaks on '_'), falls back cleanly to plain text
     private void sendMd(long chatId, String text, Keyboard replyMarkup) {
         if (bot == null || text == null || text.isEmpty()) return;
+        if (replyMarkup instanceof ReplyKeyboardMarkup) {
+            if (isCancelKeyboardMarkup((ReplyKeyboardMarkup) replyMarkup)) {
+                cancelKbActiveChats.add(chatId);
+            } else {
+                cancelKbActiveChats.remove(chatId);
+            }
+        }
         List<String> chunks = splitTelegramMessage(text, 3800);
         for (int i = 0; i < chunks.size(); i++) {
             String chunk = chunks.get(i);
             Keyboard kb = (i == chunks.size() - 1) ? replyMarkup : null;
-            String safeMd = chunk.replace("**", "*");
-            SendMessage req = new SendMessage(chatId, safeMd).parseMode(ParseMode.Markdown);
+            String htmlText = markdownToTelegramHtml(chunk);
+            SendMessage req = new SendMessage(chatId, htmlText).parseMode(ParseMode.HTML);
             if (kb != null) req.replyMarkup(kb);
             var resp = bot.execute(req);
             if (resp == null || !resp.isOk()) {
@@ -88,6 +140,17 @@ public class TelegramBotService {
                 if (kb != null) fallback.replyMarkup(kb);
                 bot.execute(fallback);
             }
+        }
+    }
+
+    private boolean isCancelKeyboardMarkup(ReplyKeyboardMarkup kb) {
+        // Simple marker check: cancel keyboard is only created via getCancelKeyboard()
+        return kb == cancelKeyboardSingleton;
+    }
+
+    private void restoreMainMenuIfCancelActive(long chatId) {
+        if (bot != null && cancelKbActiveChats.remove(chatId)) {
+            bot.execute(new SendMessage(chatId, "👇 Asosiy menyu tayyor:").replyMarkup(getMainMenuKeyboard()));
         }
     }
 
@@ -138,6 +201,8 @@ public class TelegramBotService {
         public List<Long> savedCertIds = Collections.synchronizedList(new ArrayList<>());
         public int currentIndex = 0;
         public String mode = "COLLECTING"; // "COLLECTING", "ONE_STUDENT", "EACH_STUDENT"
+        public Student selectedStudent;    // Optional clicked student in ONE_STUDENT or EACH_STUDENT mode
+        public SchoolClass selectedClass;  // Optional class for selectedStudent
         public long updatedAt = System.currentTimeMillis();
     }
     private final Map<Long, MultiPhotoSession> multiPhotoSessions = new ConcurrentHashMap<>();
@@ -254,21 +319,32 @@ public class TelegramBotService {
 
         try {
             bot = new TelegramBot(botToken);
+            // Clear any stale webhook & explicitly subscribe to callback_query + message + edited_message!
+            try {
+                bot.execute(new DeleteWebhook().dropPendingUpdates(false));
+            } catch (Exception ignored) {}
+
+            GetUpdates updatesRequest = new GetUpdates()
+                    .limit(100)
+                    .timeout(30)
+                    .allowedUpdates("message", "callback_query", "edited_message");
+
             bot.setUpdatesListener(updates -> {
                 for (Update u : updates) {
                     try {
                         handleUpdate(u);
                     } catch (Exception e) {
+                        System.err.println("Telegram update error: " + e.getMessage());
                         e.printStackTrace();
                     }
                 }
                 return UpdatesListener.CONFIRMED_UPDATES_ALL;
             }, e -> {
                 System.err.println("Telegram bot update listener error: " + e.getMessage());
-            });
+            }, updatesRequest);
             loadBoundClasses();
             registerBotCommands();
-            System.out.println("Telegram Bot @" + botUsername + " successfully started!");
+            System.out.println("Telegram Bot @" + botUsername + " successfully started (allowed_updates: message, callback_query, edited_message)!");
         } catch (Exception e) {
             System.err.println("Could not start Telegram bot: " + e.getMessage());
         }
@@ -286,7 +362,9 @@ public class TelegramBotService {
                     new BotCommand("cancel", "Oxirgi sertifikatni bekor qilish"),
                     new BotCommand("help", "To'liq yo'riqnoma (barcha usullar)")
             ));
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            System.err.println("Failed to register Telegram bot commands: " + e.getMessage());
+        }
     }
 
     private InlineKeyboardMarkup buildClassInlineKeyboard(String callbackPrefix, SchoolClass highlight, InlineKeyboardButton[] extraFooterRow) {
@@ -340,7 +418,9 @@ public class TelegramBotService {
                     }
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            System.err.println("Failed to load bot_user_classes: " + e.getMessage());
+        }
     }
 
     public SchoolClass getBoundClassForUser(long chatId, String sender) {
@@ -373,7 +453,9 @@ public class TelegramBotService {
             ps.setString(3, username != null ? username : "");
             ps.setString(4, java.time.LocalDateTime.now().toString());
             ps.executeUpdate();
-        } catch (Exception ignored) {}
+        } catch (Exception e) {
+            System.err.println("Failed to save bot_user_classes for chat " + chatId + ": " + e.getMessage());
+        }
     }
 
     private void sendMyClassMenu(long chatId, String sender) {
@@ -598,6 +680,12 @@ public class TelegramBotService {
                 }
                 // Check if user sent certificate text FIRST and now followed up with a photo!
                 if (pendingTxt != null && pendingTxt.text != null && !pendingTxt.text.isBlank()) {
+                    long nonEmptyLineCnt = Arrays.stream(pendingTxt.text.split("\r?\n")).filter(l -> !l.trim().isBlank()).count();
+                    if (nonEmptyLineCnt >= 2) {
+                        // User sent a multi-line list FIRST and is now forwarding separate photos -> collect for 1.2s so ALL forwarded photos pair 1:1!
+                        appendPhotoForPendingText(chatId, sender, fileUrl);
+                        return;
+                    }
                     cancelCollectDebounce(chatId);
                     pendingTextSessions.remove(chatId);
                     List<String> urls = List.of(fileUrl);
@@ -707,28 +795,121 @@ public class TelegramBotService {
         collectPromptDebouncers.put(chatId, next);
     }
 
+    private void appendPhotoForPendingText(long chatId, String sender, String fileUrl) {
+        MultiPhotoSession ms = multiPhotoSessions.compute(chatId, (k, existing) -> {
+            if (existing != null && "PENDING_TXT_PHOTOS".equals(existing.mode)) {
+                existing.fileUrls.add(fileUrl);
+                existing.updatedAt = System.currentTimeMillis();
+                return existing;
+            }
+            MultiPhotoSession fresh = new MultiPhotoSession();
+            fresh.chatId = chatId;
+            fresh.sender = sender;
+            fresh.fileUrls.add(fileUrl);
+            fresh.mode = "PENDING_TXT_PHOTOS";
+            fresh.updatedAt = System.currentTimeMillis();
+            return fresh;
+        });
+
+        ScheduledFuture<?> prev = collectPromptDebouncers.get(chatId);
+        if (prev != null) prev.cancel(false);
+        ScheduledFuture<?> next = scheduler.schedule(() -> {
+            collectPromptDebouncers.remove(chatId);
+            MultiPhotoSession collected = multiPhotoSessions.remove(chatId);
+            PendingTextSession pts = pendingTextSessions.remove(chatId);
+            if (collected != null && pts != null && pts.text != null && !pts.text.isBlank()) {
+                workerPool.submit(() -> {
+                    List<String> urls = new ArrayList<>(collected.fileUrls);
+                    boolean ok = handleFastCertSubmission(chatId, pts.text, urls, sender);
+                    if (!ok) {
+                        storeCollectedPhotos(chatId, sender, urls, false);
+                        sendMd(chatId, "💡 *Barcha " + urls.size() + " ta rasmingiz saqlab qo'yildi!* Xatoni to'g'rilab matnni qayta yuboring.", getCancelKeyboard());
+                    }
+                });
+            }
+        }, 1200, TimeUnit.MILLISECONDS);
+        collectPromptDebouncers.put(chatId, next);
+    }
+
+    private void promptClassPickerAndRetry(long chatId, String text, List<String> fileUrls, String sender) {
+        PendingClassRetry retry = new PendingClassRetry();
+        retry.text = text;
+        retry.fileUrls = new ArrayList<>(fileUrls);
+        retry.sender = sender;
+        retry.updatedAt = System.currentTimeMillis();
+        pendingClassRetryByChat.put(chatId, retry);
+        InlineKeyboardMarkup kb = buildClassInlineKeyboard("bind_and_save_", null, null);
+        sendMd(chatId, "🏫 **Qaysi sinfdan yuboryapsiz?**\n\nSinfingizni pastdan **1 marta bosing** — rasm va matningizni qayta yuborishingiz shart emas, bot darhol avtomatik saqlaydi! 👇", kb);
+    }
+
     private void sendOneStudentAlbumPrompt(long chatId, String sender, MultiPhotoSession ms) {
         SchoolClass bound = getBoundClassForUser(chatId, sender);
+        if (ms.selectedStudent != null) {
+            String prompt = String.format("""
+                👤 **Tanlangan o'quvchi:** %s (%s)
+                📸 **Rasmlar soni:** %d ta
+
+                📌 Endi faqat **sertifikat nomlari va ballarini** yozib yuboring (1-rasm → 1-nom, 2-rasm → 2-nom):
+                `IELTS 7.5, SAT 1450`
+                yoki har qatorda bittadan:
+                `1. IELTS 7.5`
+                `2. SAT 1450`
+
+                👇 *Yoki pastdagi **«⚡ Avto-saqlash»** tugmasini bosing — bot rasmlarning o'zidan aniqlab saqlaydi!*
+                """, ms.selectedStudent.getFullName(),
+                    ms.selectedClass != null ? ms.selectedClass.getLegacyCode() : (bound != null ? bound.getLegacyCode() : "-"),
+                    ms.fileUrls.size());
+            InlineKeyboardMarkup kb = new InlineKeyboardMarkup(
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("⚡ Avto-saqlash (" + ms.fileUrls.size() + " ta rasm)").callbackData("album_one_auto")
+                    },
+                    new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("🔄 Boshqa o'quvchi").callbackData("album_one_student"),
+                            new InlineKeyboardButton("🗑 Bekor qilish").callbackData("album_clear")
+                    }
+            );
+            sendMd(chatId, prompt, kb);
+            return;
+        }
+
         String ex1 = bound != null
                 ? "`Jasur Karimov - IELTS 7.5, SAT 1400`"
                 : "`9-B Jasur Karimov - IELTS 7.5, SAT 1400`";
         String ex2 = bound != null
                 ? "`Jasur Karimov`\n`1. IELTS 7.5`\n`2. SAT 1400`"
                 : "`9-B Jasur Karimov`\n`1. IELTS 7.5`\n`2. SAT 1400`";
+
+        List<InlineKeyboardButton[]> rows = new ArrayList<>();
+        if (bound != null) {
+            List<Student> sts = studentService.getStudentsByClassId(bound.getId());
+            int maxB = Math.min(sts.size(), 16);
+            for (int i = 0; i < maxB; i += 2) {
+                if (i + 1 < maxB) {
+                    rows.add(new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("👤 " + sts.get(i).getFullName()).callbackData("album_pick_st_" + sts.get(i).getId()),
+                            new InlineKeyboardButton("👤 " + sts.get(i + 1).getFullName()).callbackData("album_pick_st_" + sts.get(i + 1).getId())
+                    });
+                } else {
+                    rows.add(new InlineKeyboardButton[]{
+                            new InlineKeyboardButton("👤 " + sts.get(i).getFullName()).callbackData("album_pick_st_" + sts.get(i).getId())
+                    });
+                }
+            }
+        }
+        rows.add(new InlineKeyboardButton[]{new InlineKeyboardButton("🗑 Bekor qilish").callbackData("album_clear")});
+
+        String pickHint = rows.size() > 1
+                ? "👇 **Eng osoni:** Pastdan o'quvchini bosing (yoki ism-familiyasini yozing):\n\n"
+                : "";
         String prompt = String.format("""
             👤 **Bitta o'quvchi rejimi (%d ta rasm yig'ildi)**
 
-            📌 Quyidagi **2 usuldan** birida yozib yuboring (rasmlar 1-dan boshlab tartib bilan biriktiriladi):
-
-            **A) Bitta qatorda (vergul bilan):**
+            %s📌 **Yoki matn ko'rinishida yuboring:**
+            • Bitta qatorda: %s
+            • Ro'yxatda:
             %s
-
-            **B) Ro'yxat shaklida (har qator — alohida sertifikat):**
-            %s
-
-            💡 *Agar yana rasm bo'lsa — qo'shib tashlayvering!*
-            """, ms.fileUrls.size(), ex1, ex2);
-        sendMd(chatId, prompt, getCancelKeyboard());
+            """, ms.fileUrls.size(), pickHint, ex1, ex2);
+        sendMd(chatId, prompt, new InlineKeyboardMarkup(rows.toArray(new InlineKeyboardButton[0][])));
     }
 
     private void sendCollectedPhotosPrompt(long chatId, String sender, MultiPhotoSession ms) {
@@ -1124,13 +1305,35 @@ public class TelegramBotService {
         if ("album_clear".equals(data)) {
             cancelCollectDebounce(chatId);
             multiPhotoSessions.remove(chatId);
+            pendingClassRetryByChat.remove(chatId);
             bot.execute(new SendMessage(chatId, "🗑 Yig'ilgan rasmlar bekor qilindi.").replyMarkup(getMainMenuKeyboard()));
+            cancelKbActiveChats.remove(chatId);
+            return;
+        }
+
+        if (data.startsWith("bind_and_save_")) {
+            String classCode = data.substring("bind_and_save_".length());
+            SchoolClass matched = FuzzyMatcher.matchClass(classCode, classService.getAllClasses());
+            if (matched != null) {
+                bindClassToUser(chatId, matched, sender);
+                PendingClassRetry retry = pendingClassRetryByChat.remove(chatId);
+                if (retry != null && retry.text != null && retry.fileUrls != null && !retry.fileUrls.isEmpty()) {
+                    sendMd(chatId, "✅ Sinfingiz **" + matched.getCode() + " (" + matched.getLegacyCode() + ")** biriktirildi! Endi kutayotgan sertifikat(lar) avtomatik saqlanmoqda...");
+                    workerPool.submit(() -> {
+                        boolean ok = handleFastCertSubmission(chatId, retry.text, retry.fileUrls, retry.sender);
+                        if (ok) multiPhotoSessions.remove(chatId);
+                    });
+                    return;
+                }
+                sendMd(chatId, "✅ Sinfingiz **" + matched.getCode() + " (" + matched.getLegacyCode() + ")** muvaffaqiyatli biriktirildi!", getMainMenuKeyboard());
+            }
             return;
         }
 
         MultiPhotoSession ms = multiPhotoSessions.get(chatId);
         if (ms == null) {
             bot.execute(new SendMessage(chatId, "⚠️ Sessiya vaqti tugagan. Rasmlarni qaytadan yuboring.").replyMarkup(getMainMenuKeyboard()));
+            cancelKbActiveChats.remove(chatId);
             return;
         }
         ms.updatedAt = System.currentTimeMillis();
@@ -1138,24 +1341,146 @@ public class TelegramBotService {
         if ("album_one_student".equals(data)) {
             cancelCollectDebounce(chatId);
             ms.mode = "ONE_STUDENT";
+            ms.selectedStudent = null;
+            ms.selectedClass = null;
             sendOneStudentAlbumPrompt(chatId, sender, ms);
+        } else if (data.startsWith("album_pick_st_")) {
+            cancelCollectDebounce(chatId);
+            try {
+                long stId = Long.parseLong(data.substring("album_pick_st_".length()));
+                Student st = studentService.getStudentById(stId);
+                SchoolClass bound = getBoundClassForUser(chatId, sender);
+                if (st != null) {
+                    ms.mode = "ONE_STUDENT";
+                    ms.selectedStudent = st;
+                    ms.selectedClass = bound != null ? bound : FuzzyMatcher.matchClass(st.getClassCode(), classService.getAllClasses());
+                    sendOneStudentAlbumPrompt(chatId, sender, ms);
+                }
+            } catch (NumberFormatException ignored) {}
+        } else if ("album_one_auto".equals(data)) {
+            cancelCollectDebounce(chatId);
+            if (ms.selectedStudent != null && ms.selectedClass != null) {
+                List<String> urls = new ArrayList<>(ms.fileUrls);
+                SchoolClass sc = ms.selectedClass;
+                Student st = ms.selectedStudent;
+                multiPhotoSessions.remove(chatId);
+                workerPool.submit(() -> saveAutoDetectedCertsForStudent(chatId, sc, st, urls, sender));
+            }
         } else if ("album_multi_students".equals(data)) {
             cancelCollectDebounce(chatId);
             ms.mode = "EACH_STUDENT";
+            ms.selectedStudent = null;
+            ms.selectedClass = null;
             ms.currentIndex = 0;
             ms.savedCertIds.clear();
             askNextPhotoInQueue(chatId, ms);
+        } else if ("album_each_pick_list".equals(data)) {
+            SchoolClass bound = getBoundClassForUser(chatId, sender);
+            if (bound != null) {
+                List<Student> sts = studentService.getStudentsByClassId(bound.getId());
+                if (sts.isEmpty()) {
+                    sendMd(chatId, "ℹ️ Sinfingizda hali o'quvchilar yo'q — ism-familiya va sertifikatni yozing (masalan: `Jasur Karimov IELTS 7.5`).");
+                } else {
+                    List<InlineKeyboardButton[]> rows = new ArrayList<>();
+                    int maxB = Math.min(sts.size(), 20);
+                    for (int i = 0; i < maxB; i += 2) {
+                        if (i + 1 < maxB) {
+                            rows.add(new InlineKeyboardButton[]{
+                                    new InlineKeyboardButton("👤 " + sts.get(i).getFullName()).callbackData("album_each_st_" + sts.get(i).getId()),
+                                    new InlineKeyboardButton("👤 " + sts.get(i + 1).getFullName()).callbackData("album_each_st_" + sts.get(i + 1).getId())
+                            });
+                        } else {
+                            rows.add(new InlineKeyboardButton[]{
+                                    new InlineKeyboardButton("👤 " + sts.get(i).getFullName()).callbackData("album_each_st_" + sts.get(i).getId())
+                            });
+                        }
+                    }
+                    sendMd(chatId, "👇 **" + (ms.currentIndex + 1) + "-rasm** qaysi o'quvchiniki? Pastdan tanlang:", new InlineKeyboardMarkup(rows.toArray(new InlineKeyboardButton[0][])));
+                }
+            }
+        } else if (data.startsWith("album_each_st_")) {
+            try {
+                long stId = Long.parseLong(data.substring("album_each_st_".length()));
+                Student st = studentService.getStudentById(stId);
+                SchoolClass bound = getBoundClassForUser(chatId, sender);
+                if (st != null && "EACH_STUDENT".equals(ms.mode)) {
+                    ms.selectedStudent = st;
+                    ms.selectedClass = bound != null ? bound : FuzzyMatcher.matchClass(st.getClassCode(), classService.getAllClasses());
+                    sendMd(chatId, "✅ Tanlandi: **" + st.getFullName() + "**\nEndi faqat ushbu rasmning sertifikat nomi va ballini yozing (masalan: `IELTS 7.5`, `SAT 1450`, `Matematika 1-o'rin`):", getCancelKeyboard());
+                }
+            } catch (NumberFormatException ignored) {}
         } else if ("album_skip_photo".equals(data)) {
             if ("EACH_STUDENT".equals(ms.mode)) {
+                ms.selectedStudent = null;
                 ms.currentIndex++;
                 askNextPhotoInQueue(chatId, ms);
             }
         } else if ("album_finish_now".equals(data)) {
             if ("EACH_STUDENT".equals(ms.mode)) {
+                ms.selectedStudent = null;
                 ms.currentIndex = ms.fileUrls.size();
                 askNextPhotoInQueue(chatId, ms);
             }
         }
+    }
+
+    private void saveAutoDetectedCertsForStudent(long chatId, SchoolClass sc, Student st, List<String> fileUrls, String sender) {
+        sendMd(chatId, "⏳ **" + st.getFullName() + "** uchun **" + fileUrls.size() + " ta rasm** tahlil qilinmoqda va saqlanmoqda...");
+        List<Long> savedIds = new ArrayList<>();
+        int qrCnt = 0;
+        StringBuilder sb = new StringBuilder();
+        sb.append("⏳ **Sertifikatlar tekshiruvga yuborildi!**\n");
+        sb.append("• **O'quvchi:** ").append(st.getFullName()).append(" (").append(sc.getLegacyCode()).append(")\n\n");
+
+        for (int i = 0; i < fileUrls.size(); i++) {
+            String fUrl = fileUrls.get(i);
+            Certificate c = new Certificate();
+            c.setStudentId(st.getId());
+            c.setCategory("BOSHQA");
+            c.setTitle("Sertifikat #" + (i + 1));
+            c.setScore("-");
+            c.setIssuer("Sergeli TIM");
+            c.setIssueDate(java.time.LocalDate.now().toString());
+            c.setFileUrl(fUrl);
+            c.setSubmittedBy(sender);
+            prepareBotSubmittedCert(c, chatId);
+
+            // Auto-enrich title/category from forensic OCR snippet if available!
+            String snip = c.getForensicSummary() != null ? c.getForensicSummary() : "";
+            String qr = c.getQrContent() != null ? c.getQrContent().toLowerCase(Locale.ROOT) : "";
+            if (qr.contains("ielts") || snip.toLowerCase(Locale.ROOT).contains("ielts")) {
+                c.setCategory("IELTS");
+                c.setTitle("IELTS Sertifikati #" + (i + 1));
+                c.setIssuer("British Council / IDP");
+            } else if (qr.contains("uzbmb") || qr.contains("dtm") || qr.contains("my.gov.uz")) {
+                c.setCategory("CEFR");
+                c.setTitle("Milliy / CEFR Sertifikati #" + (i + 1));
+                c.setIssuer("Bilim va malakalarni baholash agentligi (DTM)");
+            } else if (qr.contains("collegeboard")) {
+                c.setCategory("SAT");
+                c.setTitle("SAT Sertifikati #" + (i + 1));
+                c.setIssuer("College Board");
+            }
+
+            if (c.isQrDetected()) qrCnt++;
+            certificateService.saveCertificate(c);
+            if (c.getId() != null) savedIds.add(c.getId());
+            sb.append(i + 1).append(". ").append(c.getTitle())
+              .append(c.isQrDetected() ? " [QR ✅]" : " [QR ⚠️]").append("\n");
+        }
+        if (!savedIds.isEmpty()) lastCertsPerUser.put(chatId, savedIds);
+        lastWizardClassByChat.put(chatId, sc);
+        lastWizardStudentByChat.put(chatId, st);
+
+        sb.append("\n• **Jami:** ").append(fileUrls.size()).append(" ta rasm (QR: ").append(qrCnt).append("/").append(fileUrls.size()).append(") ⏳\n• *Admin tekshirib tasdiqlagach xabar keladi.*");
+        InlineKeyboardMarkup kb = new InlineKeyboardMarkup(
+                new InlineKeyboardButton[]{
+                        new InlineKeyboardButton("➕ Shu o'quvchiga yana").callbackData("wiz_same_student"),
+                        new InlineKeyboardButton("❌ Bekor qilish (" + fileUrls.size() + ")").callbackData("cancel_last_cert")
+                }
+        );
+        sendMd(chatId, sb.toString(), kb);
+        restoreMainMenuIfCancelActive(chatId);
     }
 
     private void askNextPhotoInQueue(long chatId, MultiPhotoSession ms) {
@@ -1168,32 +1493,41 @@ public class TelegramBotService {
             InlineKeyboardMarkup markup = savedCnt > 0
                     ? new InlineKeyboardMarkup(new InlineKeyboardButton("❌ Xatolik ketdi (Oxirgi " + savedCnt + " tasini bekor qilish)").callbackData("cancel_last_cert"))
                     : null;
-            sendMd(chatId, "🎉 Jarayon yakunlandi! Jami **" + savedCnt + " ta** sertifikat muvaffaqiyatli saqlandi va saytga joylandi ✅",
+            sendMd(chatId, "🎉 Jarayon yakunlandi! Jami **" + savedCnt + " ta** sertifikat muvaffaqiyatli tekshiruvga yuborildi ⏳",
                     markup != null ? markup : getMainMenuKeyboard());
+            restoreMainMenuIfCancelActive(chatId);
             return;
         }
 
+        ms.selectedStudent = null;
         String fileUrl = ms.fileUrls.get(ms.currentIndex);
         SchoolClass bound = getBoundClassForUser(chatId, ms.sender);
         String ex = bound != null ? "`Jasur Karimov IELTS 7.5`" : "`9-B Jasur Karimov IELTS 7.5`";
         String prompt = String.format("📌 **%d / %d rasm**:\nUshbu sertifikat kimniki? (O'quvchi va natijasi)\nNamuna: %s",
                 (ms.currentIndex + 1), ms.fileUrls.size(), ex);
 
-        InlineKeyboardMarkup skipMarkup = ms.savedCertIds.isEmpty()
-                ? new InlineKeyboardMarkup(
-                        new InlineKeyboardButton("⏭ O'tkazib yuborish").callbackData("album_skip_photo")
-                )
-                : new InlineKeyboardMarkup(
-                        new InlineKeyboardButton[]{
-                                new InlineKeyboardButton("⏭ O'tkazib yuborish").callbackData("album_skip_photo"),
-                                new InlineKeyboardButton("✅ Shu yerda yakunlash (" + ms.savedCertIds.size() + ")").callbackData("album_finish_now")
-                        }
-                );
+        List<InlineKeyboardButton[]> btnRows = new ArrayList<>();
+        if (bound != null && !studentService.getStudentsByClassId(bound.getId()).isEmpty()) {
+            btnRows.add(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("👤 Sinfim o'quvchisidan tanlash").callbackData("album_each_pick_list")
+            });
+        }
+        if (ms.savedCertIds.isEmpty()) {
+            btnRows.add(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("⏭ O'tkazib yuborish").callbackData("album_skip_photo")
+            });
+        } else {
+            btnRows.add(new InlineKeyboardButton[]{
+                    new InlineKeyboardButton("⏭ O'tkazib yuborish").callbackData("album_skip_photo"),
+                    new InlineKeyboardButton("✅ Shu yerda yakunlash (" + ms.savedCertIds.size() + ")").callbackData("album_finish_now")
+            });
+        }
+        InlineKeyboardMarkup skipMarkup = new InlineKeyboardMarkup(btnRows.toArray(new InlineKeyboardButton[0][]));
 
         try {
             java.io.File diskFile = getDiskFileFromUrl(fileUrl);
             if (diskFile != null && diskFile.exists()) {
-                var resp = bot.execute(new SendPhoto(chatId, diskFile).caption(prompt.replace("**", "*")).parseMode(ParseMode.Markdown).replyMarkup(skipMarkup));
+                var resp = bot.execute(new SendPhoto(chatId, diskFile).caption(markdownToTelegramHtml(prompt)).parseMode(ParseMode.HTML).replyMarkup(skipMarkup));
                 if (resp != null && resp.isOk()) return;
             }
         } catch (Exception ignored) {}
@@ -1203,7 +1537,10 @@ public class TelegramBotService {
 
     private void handleMultiPhotoStep(long chatId, String text, MultiPhotoSession ms, String sender) {
         if ("❌ Bekor qilish".equalsIgnoreCase(text.trim())) {
+            cancelCollectDebounce(chatId);
             multiPhotoSessions.remove(chatId);
+            pendingClassRetryByChat.remove(chatId);
+            cancelKbActiveChats.remove(chatId);
             bot.execute(new SendMessage(chatId, "Jarayon bekor qilindi.").replyMarkup(getMainMenuKeyboard()));
             return;
         }
@@ -1218,14 +1555,28 @@ public class TelegramBotService {
         }
 
         if ("ONE_STUDENT".equals(ms.mode)) {
-            boolean saved = saveAllCertsToOneStudent(chatId, text, new ArrayList<>(ms.fileUrls), sender);
+            boolean saved;
+            if (ms.selectedStudent != null && ms.selectedClass != null) {
+                // User already clicked the student button -> entire text is just the cert titles!
+                List<String> lines = Arrays.stream(text.trim().split("\r?\n"))
+                        .map(String::trim).filter(l -> !l.isBlank()).toList();
+                saved = saveMultipleCertsForSingleStudent(chatId, ms.selectedClass, ms.selectedStudent.getFullName(),
+                        lines, new ArrayList<>(ms.fileUrls), sender);
+            } else {
+                saved = saveAllCertsToOneStudent(chatId, text, new ArrayList<>(ms.fileUrls), sender);
+            }
             if (saved && multiPhotoSessions.get(chatId) == ms) {
                 multiPhotoSessions.remove(chatId);
             }
         } else if ("EACH_STUDENT".equals(ms.mode)) {
             String currentFileUrl = ms.fileUrls.get(ms.currentIndex);
-            Long savedId = saveSingleCertFromText(chatId, text, currentFileUrl, sender);
+            String effectiveText = text;
+            if (ms.selectedStudent != null && ms.selectedClass != null) {
+                effectiveText = ms.selectedClass.getCode() + " " + ms.selectedStudent.getFullName() + " - " + text.trim();
+            }
+            Long savedId = saveSingleCertFromText(chatId, effectiveText, currentFileUrl, sender);
             if (savedId != null) {
+                ms.selectedStudent = null;
                 ms.savedCertIds.add(savedId);
                 ms.currentIndex++;
                 askNextPhotoInQueue(chatId, ms);
@@ -1358,6 +1709,7 @@ public class TelegramBotService {
                 }
             );
             sendMd(chatId, msg, cancelMarkup);
+            restoreMainMenuIfCancelActive(chatId);
         }
         return c.getId();
     }
@@ -1932,8 +2284,11 @@ public class TelegramBotService {
         ).resizeKeyboard(true);
     }
 
+    private final ReplyKeyboardMarkup cancelKeyboardSingleton =
+            new ReplyKeyboardMarkup(new KeyboardButton("❌ Bekor qilish")).resizeKeyboard(true);
+
     private ReplyKeyboardMarkup getCancelKeyboard() {
-        return new ReplyKeyboardMarkup(new KeyboardButton("❌ Bekor qilish")).resizeKeyboard(true);
+        return cancelKeyboardSingleton;
     }
 
     private void startCertWizard(long chatId, String sender) {
@@ -2186,6 +2541,7 @@ public class TelegramBotService {
                 }
         );
         sendMd(chatId, success, afterKb);
+        restoreMainMenuIfCancelActive(chatId);
     }
 
     private void handleWizardStep(long chatId, String text, Update u, UserSession session, String sender) {
@@ -2351,6 +2707,10 @@ public class TelegramBotService {
             String oneLine = nonEmptyLines.get(0);
             ParsedCertInfo singleInfo = parseCertInfo(oneLine, boundClass);
             if (!singleInfo.valid) {
+                if (boundClass == null && singleInfo.errorMsg != null && singleInfo.errorMsg.startsWith("Sinf aniqlanmadi")) {
+                    promptClassPickerAndRetry(chatId, oneLine, fileUrls, sender);
+                    return true;
+                }
                 sendMd(chatId, "⚠️ " + (singleInfo.errorMsg != null ? singleInfo.errorMsg : "Ma'lumotlar aniqlanmadi.")
                         + "\n\n📌 Namuna: `" + (boundClass != null ? "Jasur Karimov IELTS 7.5" : "9-B Jasur Karimov IELTS 7.5") + "`");
                 return false;
@@ -2761,6 +3121,11 @@ public class TelegramBotService {
         }
 
         if (entries.isEmpty()) {
+            // If ALL lines failed ONLY because starosta hasn't picked a class yet -> show 1-tap Class Picker & auto-save!
+            if (defaultClass == null && !skippedLines.isEmpty() && skippedLines.stream().allMatch(s -> s.contains("sinf ko'rsatilmagan"))) {
+                promptClassPickerAndRetry(chatId, String.join("\n", cleanLines), fileUrls, sender);
+                return true;
+            }
             StringBuilder err = new StringBuilder("⚠️ **Hech qanday sertifikat saqlanmadi.**\n\n");
             if (!skippedLines.isEmpty()) {
                 err.append("Sabablar:\n");
@@ -2869,6 +3234,8 @@ public class TelegramBotService {
             List<String> leftover = new ArrayList<>(fileUrls.subList(addedCount, fileUrls.size()));
             storeCollectedPhotos(chatId, sender, leftover, false);
             sendMd(chatId, "📸 **Yana " + leftover.size() + " ta rasm navbatda qoldi!**\nUlarning egalarini yozib yuboring (yoki bekor qilish uchun «❌ Bekor qilish» tugmasini bosing).", getCancelKeyboard());
+        } else {
+            restoreMainMenuIfCancelActive(chatId);
         }
         return true;
     }
@@ -2958,6 +3325,8 @@ public class TelegramBotService {
             List<String> leftover = new ArrayList<>(fileUrls.subList(count, fileUrls.size()));
             storeCollectedPhotos(chatId, sender, leftover, false);
             sendMd(chatId, "📸 **Yana " + leftover.size() + " ta rasm navbatda qoldi!**\nUlarning nomini yozib yuboring (yoki «❌ Bekor qilish» tugmasini bosing).", getCancelKeyboard());
+        } else {
+            restoreMainMenuIfCancelActive(chatId);
         }
         return true;
     }
@@ -3074,6 +3443,7 @@ public class TelegramBotService {
                 }
         );
         sendMd(chatId, msg, cancelMarkup);
+        restoreMainMenuIfCancelActive(chatId);
         return true;
     }
 
