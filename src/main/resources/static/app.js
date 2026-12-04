@@ -635,7 +635,7 @@ function renderTopStudentsPreview() {
       <td><b>#${idx + 1}</b></td>
       <td>
         <div class="student-col" style="cursor:pointer;" onclick="openStudentDetail(${s.id})">
-          <img src="${s.photoUrl || '/logo.webp'}" class="avatar">
+          ${renderStudentAvatarHtml(s)}
           <span><b>${escapeHtml(s.fullName)}</b></span>
         </div>
       </td>
@@ -849,7 +849,7 @@ function renderStudentsTable() {
       <td>${idx + 1}</td>
       <td>
         <div class="student-col" style="cursor:pointer;" onclick="openStudentDetail(${s.id})">
-          <img src="${s.photoUrl || '/logo.webp'}" class="avatar">
+          ${renderStudentAvatarHtml(s)}
           <div>
             <b>${escapeHtml(s.fullName)}</b>
             <div style="font-size:11.5px; color:var(--muted);">${s.gender === 'AYOL' ? 'Qiz bola' : 'O\'g\'il bola'}</div>
@@ -1637,6 +1637,16 @@ function renderEventsTable() {
 }
 
 // ================= LEADERBOARD =================
+function renderStudentAvatarHtml(s) {
+  const name = (s && s.fullName ? s.fullName : 'O').trim();
+  const parts = name.split(/\s+/).filter(Boolean);
+  const initials = ((parts[0]?.[0] || '') + (parts[1]?.[0] || '')).toUpperCase() || 'ST';
+  if (s && s.photoUrl && String(s.photoUrl).trim() && String(s.photoUrl).trim() !== '/logo.webp') {
+    return `<img src="${escapeAttr(s.photoUrl)}" class="avatar" onerror="this.outerHTML='<span class=\\'avatar avatar-initials\\'>${escapeHtml(initials)}</span>'">`;
+  }
+  return `<span class="avatar avatar-initials">${escapeHtml(initials)}</span>`;
+}
+
 function renderLeaderboard() {
   const stBody = document.getElementById('leaderboardStudentsBody');
   const clsBody = document.getElementById('leaderboardClassesBody');
@@ -1651,16 +1661,16 @@ function renderLeaderboard() {
   } else {
     stBody.innerHTML = topStudents.map((s, idx) => `
     <tr>
-      <td><b>#${idx + 1}</b></td>
+      <td class="nowrap-cell"><b>#${idx + 1}</b></td>
       <td>
         <div class="student-col" style="cursor:pointer;" onclick="openStudentDetail(${s.id})">
-          <img src="${s.photoUrl || '/logo.webp'}" class="avatar">
+          ${renderStudentAvatarHtml(s)}
           <span><b>${escapeHtml(s.fullName)}</b></span>
         </div>
       </td>
-      <td><span class="tag tag-blue">${escapeHtml(s.classCode)}</span></td>
-      <td><span class="tag tag-green">${s.certCount} ta</span></td>
-      <td><b>${(s.avgFinal || s.avgBsb || 0).toFixed(1)} ball</b></td>
+      <td class="nowrap-cell"><span class="tag tag-blue">${escapeHtml(s.classCode)}</span></td>
+      <td class="nowrap-cell"><span class="tag tag-green">${s.certCount} ta</span></td>
+      <td class="nowrap-cell"><b>${(s.avgFinal || s.avgBsb || 0).toFixed(1)} ball</b></td>
     </tr>
   `).join('');
   }
@@ -3274,11 +3284,11 @@ function renderCabinetGrid() {
         </div>
 
         <div class="minister-actions">
-          <button class="btn small primary" style="flex:1;" onclick="openMinistryReports('${cat}')">
+          <button class="btn small primary" style="flex:1; min-width:140px;" onclick="openMinistryReports('${cat}')">
             Tahliliy hisobotlar
           </button>
           <button class="btn small" onclick="openEditCabinetModal(${mem.id})">✏️ Tahrir</button>
-          ${mem.id !== 1 ? `<button class="btn small danger" onclick="deleteCabinetMember(${mem.id})">🗑</button>` : ''}
+          ${mem.id !== 1 ? `<button class="btn small danger" title="O'chirish" onclick="deleteCabinetMember(${mem.id})">🗑 O'chirish</button>` : ''}
           ${tgLink ? `<a class="btn small" href="${tgLink}" target="_blank" style="text-decoration:none;">Bog'lanish</a>` : ''}
         </div>
       </div>
@@ -4331,9 +4341,9 @@ function renderAdminUsersTable() {
         </td>
         <td><code>${escapeHtml(u.username)}</code></td>
         <td><span class="badge" style="background:rgba(56,189,248,0.1); color:#38bdf8;">${escapeHtml(roleTitle)}</span></td>
-        <td>${escapeHtml(u.classCode || '-')}</td>
-        <td>${u.telegramContact ? `<a href="https://t.me/${u.telegramContact.replace('@','')}" target="_blank">${escapeHtml(u.telegramContact)}</a>` : '-'}</td>
-        <td>${escapeHtml(u.phone || '-')}</td>
+        <td class="nowrap-cell">${escapeHtml(u.classCode || '-')}</td>
+        <td class="nowrap-cell">${(u.telegramContact && u.telegramContact.trim() !== '-' && u.telegramContact.replace('@','').trim().length > 1) ? `<a href="https://t.me/${encodeURIComponent(u.telegramContact.replace('@','').trim())}" target="_blank">${escapeHtml(u.telegramContact)}</a>` : '-'}</td>
+        <td class="nowrap-cell">${escapeHtml(u.phone || '-')}</td>
         <td>${statusBadge}</td>
         <td style="text-align:right; white-space:nowrap;">
           <button class="btn small" onclick="openResetPasswordModal(${u.id}, '${escapeHtml(u.username)}')" title="Parolni yangilash" style="padding:4px 8px; font-size:12px; margin-right:4px;">

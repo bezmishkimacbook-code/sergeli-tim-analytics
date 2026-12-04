@@ -2787,3 +2787,66 @@ textarea:focus-visible {
 td.mono-num {
   white-space: nowrap;
 }
+
+/* Prevent CSS Grid blowout & horizontal viewport overflow on all tables/cards */
+.tab-pane,
+.card,
+.charts-grid > *,
+.overview-split > *,
+.cabinet-grid > * {
+  min-width: 0;
+}
+
+.table-wrap {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Keep buttons, tags, dates, phones, and codes crisp on a single line */
+.btn,
+.btn.small,
+table td .tag,
+table td .badge,
+#studentsTableBody td:nth-child(3),
+#studentsTableBody td:nth-child(4),
+#studentsTableBody td:nth-child(5),
+#studentsTableBody td:last-child,
+#bsbTableBody td:nth-child(3),
+#bsbTableBody td:nth-child(5),
+#bsbTableBody td:nth-child(8),
+#bsbTableBody td:last-child,
+#eventsTableBody td:nth-child(3),
+#eventsTableBody td:last-child {
+  white-space: nowrap;
+}
+
+/* Crisp initials fallback avatar for students without uploaded photo */
+.avatar.avatar-initials {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(135deg, #2563eb, #0ea5e9);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  flex-shrink: 0;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+/* High-contrast danger button & clean cabinet action wrapping */
+.minister-actions {
+  flex-wrap: wrap;
+}
+.btn.danger {
+  background: rgba(220, 38, 38, 0.16);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.42);
+}
+.btn.danger:hover {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #ef4444;
+}
