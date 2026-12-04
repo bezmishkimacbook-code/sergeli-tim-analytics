@@ -154,6 +154,21 @@ public class CertificateService {
         return list;
     }
 
+    public List<Certificate> getCertificatesByChatId(long chatId) {
+        List<Certificate> list = new ArrayList<>();
+        String sql = baseSql() + " WHERE cert.submitted_chat_id = ? ORDER BY cert.id DESC LIMIT 40";
+        try (Connection conn = db.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            ps.setLong(1, chatId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) list.add(mapRow(rs));
+            }
+        } catch (SQLException e) {
+            e.printStackTrace();
+        }
+        return list;
+    }
+
     public Map<String, Integer> getCategoryStats() {
         Map<String, Integer> map = new HashMap<>();
         String sql = "SELECT category, COUNT(*) as cnt FROM certificates WHERE verified = 1 GROUP BY category";
